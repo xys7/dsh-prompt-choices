@@ -182,6 +182,7 @@ export function buildCandidate(strategy, draft, raw, meta = {}) {
   if (!fidelity.ok) issues.push({ code: 'missing-facts', severity: 'error', tokens: fidelity.missing });
   if (meta.truncated) issues.push({ code: 'truncated', severity: 'error' });
   const warnings = [];
+  if (fidelity.missingNumbers.length > 0) warnings.push({ code: 'missing-numbers', tokens: fidelity.missingNumbers });
   if (fidelity.introduced.length > 0) warnings.push({ code: 'new-concrete-tokens', tokens: fidelity.introduced });
   if (length.inflated) warnings.push({ code: 'length-inflated', limit: length.limit });
   return {

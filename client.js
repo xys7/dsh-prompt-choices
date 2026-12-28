@@ -32,9 +32,16 @@ window.__ModuleLoader__.load({
         'panel.all-failed': '这次没有生成可用的版本。',
         'panel.retry-all': '重新生成',
         'panel.cancel': '取消',
-        'panel.cancelled': '已取消，输入框未改动。',
         'panel.tabs': '改写版本',
         'panel.tip': '生成时可以继续编辑草稿；若草稿已变，旧结果不会自动覆盖你的新内容。',
+        'panel.sent-closed': '已发送，优化面板已收起；结果仍保留，可点「重新打开优化结果」查看。',
+        'panel.reopen': '重新打开优化结果',
+        'panel.closed-running': '已收起优化面板，生成会在后台继续；点工具栏「优化中…」可重新打开。',
+        'panel.closed-results': '已收起优化面板；结果仍保留，可点工具栏「重新打开优化结果」查看。',
+        'button.hidden-running': '生成在后台继续，点击重新打开优化面板',
+        'panel.cancelled': '已取消本次生成，未保留结果；输入框未改动。',
+        'warn.unknown': '这一版有需要核对的内容。',
+        'panel.stale-tip': '草稿已变，之前的结果可能不再对应现在的文字；点「重新生成」按当前草稿重新生成。',
         'tab.busy': '{label} · 生成中…',
         'tab.failed': '{label} · 未通过',
         'tab.aria': '版本：{label}',
@@ -77,6 +84,18 @@ window.__ModuleLoader__.load({
         'issue.untrusted': '请求被 DSH 拒绝，请刷新页面后重试。',
         'issue.draft-too-long': '草稿太长了（最多 {limit} 字），先分块处理。',
         'warn.new-tokens': '注意：改写稿新增了原稿中没有的具体内容，请核对：',
+        'warn.missing-numbers': '注意：改写稿没有逐字保留原稿里的这些数字，请核对是否改变了原意：',
+        'warn.merged': '{count} 项需核对（点开查看）',
+        'warn.more': '还有 {count} 项未显示',
+        'warn.check': '核对：',
+        'num.count': '数量',
+        'num.quantity': '带单位数值',
+        'num.duration': '时长',
+        'num.percent': '百分比',
+        'num.time': '时间',
+        'diff.removed': '删除或替换的文字',
+        'draft.lost': '输入框里的草稿现在是空的。这一版是按你原来的草稿生成的；如果草稿不是你自己删掉的，可以一键恢复。',
+        'draft.restore': '把原草稿放回输入框',
         'warn.inflated': '篇幅比原稿长了很多（超过 {limit} 字），请确认没有注水。',
         'meta.chars': '{before} → {after} 字',
       },
@@ -93,9 +112,16 @@ window.__ModuleLoader__.load({
         'panel.all-failed': 'No usable version was produced this time.',
         'panel.retry-all': 'Generate again',
         'panel.cancel': 'Cancel',
-        'panel.cancelled': 'Cancelled. The draft is untouched.',
         'panel.tabs': 'Rewrite versions',
         'panel.tip': 'You can keep editing while versions generate; if the draft has changed, an old result never overwrites it by itself.',
+        'panel.sent-closed': 'Sent — the optimization panel was tucked away; the results are still kept under "Reopen optimization results".',
+        'panel.reopen': 'Reopen optimization results',
+        'panel.closed-running': 'Panel tucked away; generation continues in the background. Click "Optimizing…" on the toolbar to reopen it.',
+        'panel.closed-results': 'Panel tucked away; results are still under "Reopen optimization results" on the toolbar.',
+        'button.hidden-running': 'Generation continues in the background; click to reopen the optimization panel',
+        'panel.cancelled': 'Generation cancelled; its results were discarded and the draft is untouched.',
+        'warn.unknown': 'This version has something to review.',
+        'panel.stale-tip': 'The draft has changed, so earlier results may no longer match it. Click "Generate again" to rerun on the current draft.',
         'tab.busy': '{label} · working…',
         'tab.failed': '{label} · check failed',
         'tab.aria': 'Version: {label}',
@@ -138,7 +164,19 @@ window.__ModuleLoader__.load({
         'issue.untrusted': 'The request was rejected by DSH. Refresh the page and try again.',
         'issue.draft-too-long': 'The draft is too long (limit {limit} characters). Split it first.',
         'warn.new-tokens': 'Heads-up: the rewrite introduced concrete tokens that were not in the draft. Check whether that was intended:',
+        'warn.missing-numbers': 'Heads-up: the rewrite did not keep these numbers from the draft verbatim. Check that the meaning did not change:',
+        'warn.merged': '{count} item(s) to review (click to expand)',
+        'warn.more': '{count} more not shown',
+        'warn.check': 'Check: ',
+        'num.count': 'count',
+        'num.quantity': 'quantity',
+        'num.duration': 'duration',
+        'num.percent': 'percentage',
+        'num.time': 'time',
         'warn.inflated': 'This version is much longer than the draft (over {limit} characters). Check for padding.',
+        'diff.removed': 'Removed or replaced text',
+        'draft.lost': 'The composer is empty now. This version was generated from your original draft; if you did not clear it yourself, you can put it back.',
+        'draft.restore': 'Put my original draft back',
         'meta.chars': '{before} → {after} chars',
       },
     };
@@ -285,15 +323,34 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------- state
     /**
-     * The button and the panel are separate slot entries and share one
-     * picture. The composer shows one session at a time, so one module-level
-     * store suffices; it resets only when the visible session really changes.
+     * The button and the panel are separate slot entries. DSH remounts both
+     * whenever the visible session changes, but the work is per session: one
+     * optimizer run belongs to the session whose draft it was started from.
+     * The store therefore keeps a record per session id and never walks away
+     * from a request just because the user looked at another session.
+     *
+     * Lifecycle of one session's record:
+     *   running -> done (results offered)
+     *   done -> hidden (sent / panel closed) -> reopened -> done
+     *   running -> cancelled (only an explicit «取消», the single abort path)
+     *   removed when its session leaves DSH's list, or by the resting LRU cap.
+     * A confirmed send or a plain close only HIDES the panel; an in-flight
+     * request keeps running and finished candidates stay available behind
+     * the toolbar's "优化结果" reopen link.
      */
-    const INITIAL = {
+    // NOTE: this IDLE is also what `recordFor(undefined)` returns for a
+    // presentational slot without a current session. It is a frozen constant:
+    // no run can ever start without a real sessionId (see startRun).
+    const IDLE = Object.freeze({
       phase: 'idle',        // idle | running | done
+      hidden: false,        // panel tucked away by send / close; results still kept
+      sent: false,          // this run's draft was sent as a message
+      startedAt: 0,         // wall-clock stamp of the run (ties a response to its run)
+      finishedAt: 0,
       baseDraft: '',
       baseRev: 0,
-      adopted: null,        // { before: DraftSnapshot, adoptedText }
+      origin: null,         // { text, references, command? } snapshot the run was started from
+      adopted: null,        // { before: DraftSnapshot, strategy, prevDraft, draftAtAdopt }
       selected: null,       // strategy id
       strategies: [],       // [{ id, label, description }]
       candidates: {},       // id -> candidate | { pending: true }
@@ -303,45 +360,129 @@ window.__ModuleLoader__.load({
       busy: false,
       requestId: 0,
       controller: null,
-      toast: null,
-    };
-    const store = { snapshot: INITIAL, listeners: new Set(), toastTimer: undefined };
-    let lastSession = null;
+    });
+    /** How many resting (non-running) session records are kept; oldest go first. */
+    const MAX_RESTING_RUNS = 8;
+    // Runs are deliberately NOT torn down on unmount: DSH remounts the
+    // composer slots on every session switch, and dropping the record there
+    // would abort the request and lose the finished candidates. Records are
+    // capped instead: running sessions are never evicted; resting ones are
+    // dropped oldest-first once more than MAX_RESTING_RUNS exist, and a
+    // session that leaves DSH's session list is dropped immediately.
+    const store = { runs: new Map(), listeners: new Set(), toasts: new Map() };
 
-    function emit(patch) {
-      store.snapshot = { ...store.snapshot, ...patch };
+    function isLiveRun(run) {
+      return run.busy || run.controller !== null;
+    }
+    function notify() {
       for (const listener of [...store.listeners]) listener();
     }
-    function clearToast() {
-      if (store.toastTimer !== undefined) { window.clearTimeout(store.toastTimer); store.toastTimer = undefined; }
-      if (store.snapshot.toast !== null) emit({ toast: null });
-    }
-    function showToast(text) {
-      emit({ toast: text });
-      if (store.toastTimer !== undefined) window.clearTimeout(store.toastTimer);
-      store.toastTimer = window.setTimeout(() => { store.toastTimer = undefined; emit({ toast: null }); }, 2200);
-    }
-    function useStore() {
-      return React.useSyncExternalStore(
-        React.useCallback((listener) => {
-          store.listeners.add(listener);
-          return () => { store.listeners.delete(listener); };
-        }, []),
-        React.useCallback(() => store.snapshot, []),
-        React.useCallback(() => store.snapshot, []),
-      );
-    }
-    function resetForSession() {
-      if (store.snapshot.controller !== null) {
-        try { store.snapshot.controller.abort(); } catch { /* ignore */ }
+    function pruneRestingRuns() {
+      let resting = 0;
+      for (const run of store.runs.values()) if (!isLiveRun(run)) resting += 1;
+      if (resting <= MAX_RESTING_RUNS) return;
+      for (const [id, run] of store.runs) {
+        if (resting <= MAX_RESTING_RUNS) break;
+        if (isLiveRun(run)) continue;
+        store.runs.delete(id);
+        resting -= 1;
       }
-      emit({ ...INITIAL });
     }
-    function syncSession(sessionId) {
+    function recordFor(sessionId) {
+      const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
+      if (id === null) return IDLE;
+      return store.runs.get(id) ?? IDLE;
+    }
+    function emit(sessionId, patch) {
       const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
       if (id === null) return;
-      if (lastSession !== null && lastSession !== id) resetForSession();
-      lastSession = id;
+      const next = { ...recordFor(id), ...patch };
+      // Re-insert so Map order doubles as recency for the resting LRU cap.
+      store.runs.delete(id);
+      store.runs.set(id, next);
+      pruneRestingRuns();
+      notify();
+    }
+    /** Abort and forget one session's run/toast (session deleted, or LRU eviction). */
+    function dropSession(sessionId) {
+      const run = store.runs.get(sessionId);
+      if (run !== undefined) {
+        if (run.controller !== null) {
+          try { run.controller.abort(); } catch { /* ignore */ }
+        }
+        store.runs.delete(sessionId);
+      }
+      const toast = store.toasts.get(sessionId);
+      if (toast !== undefined) {
+        window.clearTimeout(toast.timer);
+        store.toasts.delete(sessionId);
+      }
+      if (run !== undefined || toast !== undefined) notify();
+    }
+    /**
+     * Reconcile stored runs with DSH's authoritative session list. Nothing is
+     * dropped until the list reports `phase: 'ready'`; then a run whose
+     * session id is no longer a member belongs to a deleted session and is
+     * aborted and forgotten (toasts included).
+     */
+    function pruneSessions(list) {
+      if (list === null || typeof list !== 'object' || list.phase !== 'ready' || !Array.isArray(list.ids)) return;
+      // byId also lists retained subagent fallbacks outside the host list;
+      // a deleted session disappears from both, so only those are dropped.
+      const alive = new Set(list.ids);
+      if (list.byId !== null && typeof list.byId === 'object') {
+        for (const id of Object.keys(list.byId)) alive.add(id);
+      }
+      for (const id of [...store.runs.keys()]) {
+        if (!alive.has(id)) dropSession(id);
+      }
+      for (const id of [...store.toasts.keys()]) {
+        if (!alive.has(id)) dropSession(id);
+      }
+    }
+    function toastOf(sessionId) {
+      const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
+      return id === null ? null : (store.toasts.get(id)?.text ?? null);
+    }
+    function clearToast(sessionId) {
+      const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
+      if (id === null) return;
+      const toast = store.toasts.get(id);
+      if (toast === undefined) return;
+      window.clearTimeout(toast.timer);
+      store.toasts.delete(id);
+      notify();
+    }
+    function showToast(sessionId, text) {
+      const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
+      if (id === null) return;
+      const previous = store.toasts.get(id);
+      if (previous !== undefined) window.clearTimeout(previous.timer);
+      const timer = window.setTimeout(() => {
+        const current = store.toasts.get(id);
+        if (current !== undefined && current.timer === timer) {
+          store.toasts.delete(id);
+          notify();
+        }
+      }, 3200);
+      store.toasts.set(id, { text, timer });
+      notify();
+    }
+    function useRun(sessionId) {
+      const subscribe = React.useCallback((listener) => {
+        store.listeners.add(listener);
+        return () => { store.listeners.delete(listener); };
+      }, []);
+      const getSnapshot = React.useCallback(() => recordFor(sessionId), [sessionId]);
+      return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    }
+    function useToast(sessionId) {
+      const subscribe = React.useCallback((listener) => {
+        store.listeners.add(listener);
+        return () => { store.listeners.delete(listener); };
+      }, []);
+      const getSnapshot = React.useCallback(() => toastOf(sessionId), [sessionId]);
+      return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
     }
 
     // ------------------------------------------------------------ translation
@@ -393,7 +534,7 @@ window.__ModuleLoader__.load({
      * chips whose clipboard text survived in order. Returns how many were
      * kept and dropped.
      */
-    function writeDraft(inputActions, text, snapshot) {
+    function writeDraft(inputActions, text, snapshot, commandToken) {
       const refs = snapshot?.references ?? [];
       const kept = [];
       let cursor = 0;
@@ -406,12 +547,16 @@ window.__ModuleLoader__.load({
         cursor = at + ref.clipboardText.length;
       }
       const dropped = refs.length - kept.length;
-      if (kept.length === 0 && snapshot?.command === undefined) {
+      // `snapshot.command` may be a full claim object (input state) or a bare
+      // { token } (undo copy). setDraft only accepts { token }, so normalize.
+      const raw = snapshot?.command ?? (typeof commandToken === 'string' && commandToken !== '' ? { token: commandToken } : undefined);
+      const command = raw === undefined ? undefined : { token: typeof raw === 'string' ? raw : raw.token };
+      if (kept.length === 0 && command === undefined) {
         inputActions.setDraft(text);
         return { kept: 0, dropped };
       }
       try {
-        const next = { text, references: kept, ...(snapshot?.command ? { command: snapshot.command } : {}) };
+        const next = { text, references: kept, ...(command ? { command } : {}) };
         inputActions.setDraft(next);
         return { kept: kept.length, dropped };
       } catch {
@@ -464,16 +609,25 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * One optimization run for the captured draft. `requestId` makes every
-     * late response (after cancel, close or a newer run) a no-op.
+     * One optimization run for the captured draft, owned by the session it
+     * was started from. `requestId` is checked against that session's own
+     * record, so a late response after an explicit cancel or a newer run in
+     * the SAME session is a no-op, while a response arriving after the user
+     * merely visited another session still lands in its record and is there
+     * when they come back.
      */
-    async function startRun({ draft, rev, model, locale, strategies, sessionId }) {
+    async function startRun({ draft, rev, model, locale, strategies, sessionId, origin }) {
+      // Hard rule: a run is owned by one real session. Without a session id
+      // there is nowhere to keep its result, so refuse instead of sharing IDLE.
+      if (typeof sessionId !== 'string' || sessionId === '') return;
       const controller = new AbortController();
-      const requestId = store.snapshot.requestId + 1;
+      const requestId = recordFor(sessionId).requestId + 1;
+      const startedAt = Date.now();
       const t = (key, params) => translate(locale, key, params);
-      emit({
+      emit(sessionId, {
         requestId, phase: 'running', busy: true, controller,
-        baseDraft: draft, baseRev: rev, adopted: null, selected: null, note: null,
+        hidden: false, sent: false, startedAt, finishedAt: 0,
+        baseDraft: draft, baseRev: rev, origin: origin ?? null, adopted: null, selected: null, note: null,
         strategies, candidates: Object.fromEntries(strategies.map((item) => [item.id, { pending: true }])),
         model: model ? `${model.provider}/${model.model}` : '',
         route: model || null,
@@ -487,7 +641,12 @@ window.__ModuleLoader__.load({
           ...(model ? { model } : {}),
           ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId, withContext: true } : {}),
         }, controller.signal);
-        if (store.snapshot.requestId !== requestId) return;
+        {
+          const now = recordFor(sessionId);
+          // Belt-and-braces besides requestId: a reply belongs to this run
+          // only if the record still carries the same startedAt stamp.
+          if (now.requestId !== requestId || now.startedAt !== startedAt) return;
+        }
         const nextCandidates = {};
         let okCount = 0;
         for (const candidate of Array.isArray(body.candidates) ? body.candidates : []) {
@@ -497,68 +656,182 @@ window.__ModuleLoader__.load({
         const bad = strategies.length - okCount;
         const firstOk = strategies.find((item) => nextCandidates[item.id]?.ok === true)?.id
           ?? strategies.find((item) => nextCandidates[item.id] !== undefined)?.id ?? null;
-        emit({
-          requestId, phase: 'done', busy: false, controller: null,
+        // The run is still wanted even if the user sent something or closed the
+        // panel while it was in flight: keep its results and leave the panel's
+        // visibility exactly as the user left it (hidden stays hidden).
+        const current = recordFor(sessionId);
+        emit(sessionId, {
+          requestId, phase: 'done', busy: false, controller: null, finishedAt: Date.now(),
           candidates: nextCandidates, selected: firstOk,
-          model: typeof body.model === 'string' ? body.model : store.snapshot.model,
+          model: typeof body.model === 'string' ? body.model : current.model,
           note: okCount === 0 ? { tone: 'warn', text: t('panel.all-failed') }
             : bad > 0 ? { tone: 'warn', text: t('panel.partial', { ok: okCount, bad }) } : null,
         });
       } catch (error) {
-        if (store.snapshot.requestId !== requestId) return;
+        const now = recordFor(sessionId);
+        if (now.requestId !== requestId || now.startedAt !== startedAt) return;
+        if (controller.signal.aborted) return; // user cancelled or the session was dropped; cancelRun settled it
         const code = error?.code || 'model-failed';
-        if (code === 'aborted') {
-          emit({ requestId, phase: 'done', busy: false, controller: null, candidates: {}, note: { tone: 'info', text: t('panel.cancelled') } });
-          return;
-        }
-        emit({
-          requestId, phase: 'done', busy: false, controller: null, candidates: {},
+        emit(sessionId, {
+          requestId, phase: 'done', busy: false, controller: null, finishedAt: Date.now(), candidates: {}, selected: null,
           note: { tone: 'warn', text: failureMessage(t, code, error?.message) },
         });
       }
     }
 
-    function closeRun() {
-      const snap = store.snapshot;
+    /** Explicit «取消» for ONE session: the only path that aborts a generation. */
+    function cancelRun(sessionId, locale) {
+      const snap = recordFor(sessionId);
+      if (snap.phase !== 'running' || snap.busy !== true) return;
       if (snap.controller !== null) {
         try { snap.controller.abort(); } catch { /* ignore */ }
       }
-      emit({ phase: 'idle', busy: false, controller: null, requestId: snap.requestId + 1, selected: null, candidates: {}, note: null, strategies: [] });
+      // An explicit cancel abandons this run: back to idle (nothing to
+      // reopen, nothing kept). The bumped requestId makes the aborted fetch's
+      // late settlement a no-op.
+      emit(sessionId, { ...IDLE, requestId: snap.requestId + 1 });
+      if (typeof locale === 'string') showToast(sessionId, translate(locale, 'panel.cancelled', undefined));
+    }
+
+    /**
+     * Close/tuck away the panel for ONE session WITHOUT aborting anything and
+     * WITHOUT discarding results. A finished run stays reopenable from the
+     * toolbar; a running one keeps generating in the background and will be
+     * waiting when the panel is reopened. `sent` marks the confirmed-send
+     * path so closing does not look like a manual cancel.
+     */
+    function closeRun(sessionId, options = {}) {
+      const snap = recordFor(sessionId);
+      if (snap.phase !== 'running' && snap.phase !== 'done') return;
+      if (snap.hidden === true) return;
+      emit(sessionId, { hidden: true, sent: options.sent === true });
+      if (typeof options.locale === 'string') {
+        showToast(sessionId, translate(options.locale, snap.phase === 'running' ? 'panel.closed-running' : 'panel.closed-results', undefined));
+      }
+    }
+
+    /** Bring a tucked-away run's panel back into view (toolbar reopen link). */
+    function reopenRun(sessionId) {
+      const snap = recordFor(sessionId);
+      if ((snap.phase !== 'done' && snap.phase !== 'running') || snap.hidden !== true) return;
+      emit(sessionId, { hidden: false, sent: false });
+    }
+
+    /** DSH's submit phases: the editor is frozen while a message/command is being sent. */
+    function isSubmitPhase(phase) {
+      return phase === 'adjudicating' || phase === 'submitting' || phase === 'sending';
+    }
+
+    /**
+     * Follow DSH's submit phases for the displayed session and report only a
+     * CONFIRMED successful send. DSH freezes the composer through `sending`
+     * (or adjudicating -> submitting for slash commands), and on success it
+     * commits the draft: the editor is cleared, or only a typed-during-flight
+     * tail is kept. A refused or failed submit also returns to `plain`, but
+     * the draft is retained unchanged. Merely clearing the composer by hand
+     * (deleting the text) never passes through a frozen phase, so it is not
+     * mistaken for a send. An empty sent draft (attachment-only send) leaves
+     * no observable committed text and is deliberately not reported.
+     */
+    function createSubmitWatch() {
+      let lastPhase = 'plain';
+      let frozenDraft = null;
+      const observe = function observe(phase, draft) {
+        if (isSubmitPhase(phase)) {
+          // Entering a frozen submit phase: remember the draft being sent.
+          if (!isSubmitPhase(lastPhase)) frozenDraft = typeof draft === 'string' ? draft : '';
+          lastPhase = phase;
+          return false;
+        }
+        const wasFrozen = isSubmitPhase(lastPhase);
+        lastPhase = phase;
+        if (!wasFrozen || frozenDraft === null) return false;
+        const sent = frozenDraft;
+        frozenDraft = null;
+        if (sent === '') return false;
+        // Commit observed: the sent draft is no longer what the editor holds.
+        return typeof draft === 'string' && draft !== sent;
+      };
+      return {
+        sessionId: null,
+        observe,
+        /** Start from a plain baseline for one session's panel. */
+        begin(sessionId, phase) {
+          this.sessionId = sessionId;
+          lastPhase = typeof phase === 'string' ? phase : 'plain';
+          frozenDraft = null;
+        },
+      };
+    }
+
+    /**
+     * A confirmed send ends this session's optimization UI: tuck the panel
+     * away (reopenable). An in-flight generation is NOT aborted — it finishes
+     * in the background and its result is kept; when it completes while the
+     * panel is hidden the result simply never auto-opens, the toolbar's
+     * reopen link is the way back in.
+     */
+    function finishOnSend(sessionId, locale) {
+      const snap = recordFor(sessionId);
+      if (snap.phase !== 'running' && snap.phase !== 'done') return;
+      if (snap.hidden === true) return; // nothing was on screen
+      emit(sessionId, { hidden: true, sent: true });
+      if (typeof locale === 'string') {
+        showToast(sessionId, translate(locale, 'panel.sent-closed', undefined));
+      }
     }
 
     // ----------------------------------------------------------------- button
+    // Stable fallback so the session-list hook can be called unconditionally
+    // (DSH supplies it as a standard prop; bare test harnesses may omit it).
+    function useNoSessions() { return undefined; }
+
     function makeButton(ctx) {
       return function OptimizeButton(props) {
-        const { sessionId, useInput, useProjection } = props;
+        const { sessionId, useInput, useProjection, useSessions } = props;
         const locale = useLocaleId(ctx);
         const t = (key, params) => translate(locale, key, params);
+        const sessions = (typeof useSessions === 'function' ? useSessions : useNoSessions)((list) => list);
+        React.useEffect(() => { pruneSessions(sessions); }, [sessions]);
         const draft = useInput((state) => state.draft);
         const rev = useInput((state) => state.draftRev);
         const phase = useInput((state) => state.phase);
-        const snap = useStore();
+        const occurrences = useInput((state) => state.occurrences);
+        const claim = useInput((state) => state.claim);
+        const snap = useRun(sessionId);
+        const toast = useToast(sessionId);
 
-        React.useEffect(() => { syncSession(sessionId); }, [sessionId]);
         React.useEffect(() => {
           // The "type something first" hint is stale as soon as there is text.
-          if (draft.trim() !== '' && store.snapshot.toast !== null) clearToast();
-        }, [draft]);
-        React.useEffect(() => () => {
-          if (store.toastTimer !== undefined) window.clearTimeout(store.toastTimer);
-        }, []);
+          if (draft.trim() !== '' && toastOf(sessionId) !== null) clearToast(sessionId);
+        }, [draft, sessionId]);
 
         const running = snap.busy;
         const hasDraft = typeof draft === 'string' && draft.trim() !== '';
-        // While a run is active the button stays togglable: clicking again closes/cancels.
-        // With an empty draft it stays clickable and answers with a short hint.
-        const clickable = running || phase === 'plain';
+        // No current session (DSH "session-maybe" context) means there is
+        // nowhere to own a run or its result: stay inert instead of sharing
+        // the global IDLE record.
+        const hasSession = typeof sessionId === 'string' && sessionId !== '';
+        // A run the user tucked away (sent or closed) is still alive: the
+        // toolbar offers it back instead of forcing a fresh generation.
+        const reopenable = snap.phase === 'done' && snap.hidden === true;
+        // While the panel is open on a running request the toolbar button
+        // closes it (the explicit «取消» inside the panel aborts the request);
+        // a hidden running request is only reopened, never toggled off.
+        const clickable = hasSession && (running || phase === 'plain' || reopenable);
 
         const onClick = () => {
-          clearToast();
-          if (running) { closeRun(); return; }
-          if (!hasDraft) { showToast(t('button.empty')); return; }
+          clearToast(sessionId);
+          if (reopenable) { reopenRun(sessionId); return; }
+          if (running) {
+            if (snap.hidden) reopenRun(sessionId);
+            else closeRun(sessionId, { locale });
+            return;
+          }
+          if (!hasDraft) { showToast(sessionId, t('button.empty')); return; }
           if (phase !== 'plain') return;
           if (Array.from(draft).length > MAX_DRAFT_CHARS) {
-            showToast(t('issue.draft-too-long', { limit: MAX_DRAFT_CHARS }));
+            showToast(sessionId, t('issue.draft-too-long', { limit: MAX_DRAFT_CHARS }));
             return;
           }
           // The session's displayed model route comes from DSH's own durable
@@ -576,28 +849,38 @@ window.__ModuleLoader__.load({
             { id: 'structured', label: strategyLabel(t, 'structured'), description: t('strategy.structured.desc') },
             { id: 'outcome', label: strategyLabel(t, 'outcome'), description: t('strategy.outcome.desc') },
           ];
-          void startRun({ draft, rev, model, locale, strategies, sessionId });
+          void startRun({
+            draft, rev, model, locale, strategies, sessionId,
+            origin: snapshotOf({ draft, occurrences, claim }),
+          });
         };
 
-        const active = running || snap.phase === 'done';
+        const visible = (snap.phase === 'running' || snap.phase === 'done') && snap.hidden !== true;
+        const active = visible;
+        const label = reopenable ? t('panel.reopen')
+          : running ? t('button.busy') : t('button.label');
+        const title = reopenable ? t('panel.reopen')
+          : running ? (snap.hidden ? t('button.hidden-running') : t('button.busy'))
+            : hasDraft ? t('button.title') : t('button.empty');
         return h(React.Fragment, null,
           h('style', null, CSS),
           h('button', {
             type: 'button',
             className: 'dpc-btn',
             'data-active': active ? 'true' : 'false',
-            'data-empty': !hasDraft && !running ? 'true' : 'false',
-            'aria-label': t('button.aria'),
+            'data-parked': reopenable ? 'true' : 'false',
+            'data-empty': !hasDraft && !running && !reopenable ? 'true' : 'false',
+            'aria-label': reopenable ? t('panel.reopen') : t('button.aria'),
             'aria-expanded': active,
-            title: running ? t('button.busy') : hasDraft ? t('button.title') : t('button.empty'),
+            title,
             disabled: !clickable,
             onMouseDown: (event) => { event.preventDefault(); },
             onClick,
           },
-            h(Sparkle, { spinning: running }),
-            h('span', null, running ? t('button.busy') : t('button.label')),
+            h(Sparkle, { spinning: running && !reopenable }),
+            h('span', null, label),
           ),
-          snap.toast !== null ? h('div', { className: 'dpc-toast', role: 'status' }, snap.toast) : null,
+          toast !== null ? h('div', { className: 'dpc-toast', role: 'status' }, toast) : null,
         );
       };
     }
@@ -605,50 +888,76 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------ panel
     function makePanel(ctx) {
       return function OptimizePanel(props) {
-        const { sessionId, useInput, inputActions } = props;
+        const { sessionId, useInput, inputActions, useSessions } = props;
         const locale = useLocaleId(ctx);
         const t = (key, params) => translate(locale, key, params);
+        const sessions = (typeof useSessions === 'function' ? useSessions : useNoSessions)((list) => list);
+        React.useEffect(() => { pruneSessions(sessions); }, [sessions]);
         const draft = useInput((state) => state.draft);
+        const draftRev = useInput((state) => state.draftRev);
+        const inputPhase = useInput((state) => state.phase);
         const occurrences = useInput((state) => state.occurrences);
         const claim = useInput((state) => state.claim);
-        const snap = useStore();
+        const snap = useRun(sessionId);
         const [view, setView] = React.useState('changes');
         const [copied, setCopied] = React.useState(false);
+        const [warnOpen, setWarnOpen] = React.useState(false);
         const panelRef = React.useRef(null);
-        const open = snap.phase === 'running' || snap.phase === 'done';
+        // Hidden = sent/closed; the record (and an in-flight request) survives.
+        const hasSession = typeof sessionId === 'string' && sessionId !== '';
+        const open = hasSession && (snap.phase === 'running' || snap.phase === 'done') && snap.hidden !== true;
 
-        React.useEffect(() => { syncSession(sessionId); }, [sessionId]);
         // Record what the composer actually holds right after an adoption:
         // DSH's editor may normalize whitespace on the way in (paragraphs vs
         // single newlines), so "still adopted" compares against the live
         // reading taken after the write, not against the raw string sent.
         React.useEffect(() => {
-          const adopted = store.snapshot.adopted;
+          const adopted = recordFor(sessionId).adopted;
           if (adopted === null || adopted.draftAtAdopt !== undefined) return;
           // Only AFTER the composer text really changed does the live reading
           // count as the "what is in the box now" mark. While the write is
           // still in flight, draft === prevDraft is ignored here.
-          if (draft !== adopted.prevDraft) emit({ adopted: { ...adopted, draftAtAdopt: draft } });
-        }, [draft]);
+          if (draft !== adopted.prevDraft) emit(sessionId, { adopted: { ...adopted, draftAtAdopt: draft } });
+        }, [draft, sessionId]);
         React.useEffect(() => {
           const adopted = snap.adopted;
           // Once closed, a lingering adoption is cleared as soon as the draft
           // no longer matches what the composer showed right after adoption.
-          if (!open && adopted !== null && adopted.draftAtAdopt !== undefined && draft !== adopted.draftAtAdopt) emit({ adopted: null });
-        }, [open, draft, snap.adopted]);
+          if (!open && adopted !== null && adopted.draftAtAdopt !== undefined && draft !== adopted.draftAtAdopt) emit(sessionId, { adopted: null });
+        }, [open, draft, snap.adopted, sessionId]);
+        // Auto-close on a confirmed successful send. Only the DSH submit
+        // transition (frozen phase -> plain with the sent draft committed)
+        // counts; an empty composer from manual deletion or a failed send
+        // keeps the panel open so the user can still choose another version.
+        // Watches belong to one session: its initial snapshot is only a
+        // baseline, never a transition from another session's frozen phase.
+        const submitWatch = React.useRef(null);
+        if (submitWatch.current === null || submitWatch.current.sessionId !== sessionId) {
+          const watch = createSubmitWatch();
+          watch.begin(sessionId, inputPhase);
+          submitWatch.current = watch;
+        }
+        React.useEffect(() => {
+          const watch = submitWatch.current;
+          if (watch === null || typeof watch.observe !== 'function' || watch.sessionId !== sessionId) return;
+          if (!watch.observe(inputPhase, draft)) return;
+          const run = recordFor(sessionId);
+          if (run.phase !== 'running' && run.phase !== 'done') return;
+          finishOnSend(sessionId, locale);
+        }, [inputPhase, draft, sessionId, locale]);
         React.useEffect(() => {
           if (!open) return undefined;
           const onKey = (event) => {
             if (event.key !== 'Escape') return;
             // The panel is an opt-in floating layer above the composer: Esc
-            // closes it (cancelling a run in progress) before anything else.
+            // tucks it away (the run keeps going; «取消» is the abort path).
             event.stopPropagation();
             event.preventDefault();
-            closeRun();
+            closeRun(sessionId, { locale });
           };
           window.addEventListener('keydown', onKey, true);
           return () => window.removeEventListener('keydown', onKey, true);
-        }, [open]);
+        }, [open, sessionId, locale]);
         React.useEffect(() => {
           if (!copied) return undefined;
           const timer = window.setTimeout(() => setCopied(false), 1600);
@@ -666,10 +975,24 @@ window.__ModuleLoader__.load({
         const draftChanged = ready && draft !== snap.baseDraft;
         const adoptedNow = canApply && snap.adopted !== null && snap.adopted.strategy === selectedId
           && snap.adopted.draftAtAdopt !== undefined && draft === snap.adopted.draftAtAdopt;
+        // Safety net for the observed session-switch loss: the composer is
+        // empty while this run was built from a non-empty draft. Offer the
+        // original back instead of letting "replace current" act on nothing.
+        const draftLost = ready && snap.baseDraft.trim() !== '' && draft.trim() === '';
+        // Hard guard for the same loss: an empty composer must never be
+        // overwritten by "replace" (that would only discard the original).
+        const applyBlocked = draftLost;
+        const canReplace = canApply && !applyBlocked;
+        const restoreDraft = () => {
+          if (!draftLost) return;
+          const origin = snap.origin ?? { text: snap.baseDraft, references: [] };
+          writeDraft(inputActions, origin.text, origin, origin.command?.token);
+          emit(sessionId, { note: { tone: 'info', text: t('apply.undone-note') } });
+        };
 
         const choose = (id) => {
           if (snap.phase !== 'done') return;
-          emit({ selected: id });
+          emit(sessionId, { selected: id });
           setCopied(false);
         };
         const onKeyDownTabs = (event, index) => {
@@ -686,10 +1009,11 @@ window.__ModuleLoader__.load({
 
         const adopt = () => {
           if (!canApply) return;
+          if (applyBlocked) return;
           const before = snapshotOf({ draft, occurrences, claim });
           const composerText = forComposer(text);
-          const result = writeDraft(inputActions, composerText, before);
-          emit({
+          const result = writeDraft(inputActions, composerText, before, claim?.token);
+          emit(sessionId, {
             adopted: { before, strategy: selectedId, prevDraft: draft, draftAtAdopt: undefined },
             note: {
               tone: result.dropped > 0 ? 'warn' : 'ok',
@@ -700,8 +1024,8 @@ window.__ModuleLoader__.load({
         const undo = () => {
           const adopted = snap.adopted;
           if (adopted === null) return;
-          const result = writeDraft(inputActions, adopted.before.text, adopted.before);
-          emit({
+          const result = writeDraft(inputActions, adopted.before.text, adopted.before, adopted.before.command?.token);
+          emit(sessionId, {
             adopted: null,
             note: {
               tone: result.dropped > 0 ? 'warn' : 'info',
@@ -711,7 +1035,15 @@ window.__ModuleLoader__.load({
         };
         const regenerate = () => {
           if (snap.busy) return;
-          void startRun({ draft: snap.baseDraft, rev: snap.baseRev, model: snap.route || undefined, locale, strategies, sessionId });
+          // Regenerate from what the composer holds now (falling back to the
+          // run's captured draft if the composer is empty), with the route the
+          // previous run actually used. If the draft was edited while the user
+          // was in another session, the old base draft would be stale.
+          const nextDraft = draft.trim() !== '' ? draft : snap.baseDraft;
+          void startRun({
+            draft: nextDraft, rev: draftRev, model: snap.route || undefined, locale, strategies, sessionId,
+            origin: snapshotOf({ draft: nextDraft, occurrences, claim }),
+          });
         };
 
         const renderNotice = () => {
@@ -729,25 +1061,54 @@ window.__ModuleLoader__.load({
           const fatal = issues.filter((issue) => issue.severity === 'error');
           const warnings = Array.isArray(selected.warnings) ? selected.warnings : [];
           const chunks = [];
-          if (fatal.length > 0) {
-            const first = fatal[0];
+          // Lead with truncation when present: an output cut at the token
+          // limit is incomplete, not proof that the rewrite dropped facts.
+          const first = fatal.find((issue) => issue.code === 'truncated') ?? fatal[0];
+          if (first !== undefined) {
             chunks.push(h('div', { key: 'fatal', className: 'dpc-notice', role: 'alert' },
               h('strong', null, first.code === 'missing-facts' || first.code === 'truncated'
                 ? t(first.code === 'missing-facts' ? 'issue.missing-facts' : 'issue.truncated')
                 : `${failureMessage(t, first.code, first.message)} ${t('issue.generic-readonly')}`),
-              Array.isArray(first.tokens) && first.tokens.length > 0
+              first.code === 'missing-facts' && Array.isArray(first.tokens) && first.tokens.length > 0
                 ? h('span', null, first.tokens.map((fact) => h('code', { key: fact.value ?? fact, style: { marginRight: 6 } }, fact.value ?? fact)))
                 : null,
             ));
           }
-          warnings.forEach((warning, index) => {
-            chunks.push(h('div', { key: `w${index}`, className: 'dpc-notice' },
-              warning.code === 'length-inflated' ? t('warn.inflated', { limit: warning.limit }) : t('warn.new-tokens'),
-              Array.isArray(warning.tokens)
-                ? h('span', null, warning.tokens.slice(0, 8).map((fact) => h('code', { key: fact.value ?? fact, style: { marginRight: 6 } }, fact.value ?? fact)))
+          // Fold every warning of this candidate into ONE expandable strip:
+          // a stack of yellow bars is read as noise and ignored. The count is
+          // shown collapsed; expanding lists each item, and token lists are
+          // never silently cut at 8 — the remainder is named explicitly.
+          const warningLine = (warning) => {
+            const text = warning.code === 'length-inflated' ? t('warn.inflated', { limit: warning.limit })
+              : warning.code === 'missing-numbers' ? t('warn.missing-numbers')
+                : warning.code === 'new-concrete-tokens' ? t('warn.new-tokens')
+                  : t('warn.unknown');
+            const tokens = Array.isArray(warning.tokens) ? warning.tokens : [];
+            const shown = tokens.slice(0, 8);
+            return h('div', { key: warning.code, style: { lineHeight: '1.7' } },
+              h('span', null, `${text} `),
+              shown.map((fact, index) => h(React.Fragment, { key: `${fact.value ?? fact}-${index}` },
+                index > 0 ? h('span', null, '、') : null,
+                h('code', { style: { marginRight: 2 } }, fact.value ?? fact),
+                warning.code === 'missing-numbers' && typeof fact.category === 'string'
+                  ? h('span', { style: { opacity: 0.7, marginRight: 4 } }, `(${t(`num.${fact.category}`)})`)
+                  : null,
+              )),
+              tokens.length > shown.length
+                ? h('span', null, ` ${t('warn.more', { count: tokens.length - shown.length })}`)
                 : null,
+            );
+          };
+          if (warnings.length > 0) {
+            chunks.push(h('div', { key: 'warnings', className: 'dpc-notice', role: 'status' },
+              h('button', {
+                type: 'button', className: 'dpc-link',
+                'aria-expanded': warnOpen,
+                onClick: () => setWarnOpen((open) => !open),
+              }, t('warn.merged', { count: warnings.length })),
+              warnOpen ? h('div', { style: { marginTop: '4px' } }, warnings.map((warning) => warningLine(warning))) : null,
             ));
-          });
+          }
           let bodyNodes;
           if (text === '') {
             bodyNodes = h('span', { className: 'dpc-status' }, t('view.empty-failed'));
@@ -769,7 +1130,7 @@ window.__ModuleLoader__.load({
             h('span', { className: 'dpc-grow' }),
             h('span', { className: 'dpc-meta' }, t('meta.chars', { before: Array.from(snap.baseDraft).length, after: Array.from(text).length })),
           ));
-          if (fatal.length === 0 && selected.ok === true) {
+          if (fatal.length === 0 && selected.ok === true && warnings.length === 0) {
             chunks.push(h('p', { key: 'okmsg', className: 'dpc-status' }, t('view.all-ok')));
           }
           return h(React.Fragment, null, chunks);
@@ -789,8 +1150,11 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dpc-title' }, t('panel.title')),
               h('span', { className: 'dpc-sub', title: snap.model }, snap.model || ''),
               snap.busy
-                ? h('button', { type: 'button', className: 'dpc-iconbtn', onClick: closeRun }, t('panel.cancel'))
-                : h('button', { type: 'button', className: 'dpc-iconbtn', onClick: closeRun, 'aria-label': t('panel.close'), title: t('panel.close') }, h(CloseIcon)),
+                ? h(React.Fragment, null,
+                  h('button', { type: 'button', className: 'dpc-iconbtn', onClick: () => cancelRun(sessionId, locale), title: t('panel.cancel') }, t('panel.cancel')),
+                  h('button', { type: 'button', className: 'dpc-iconbtn', onClick: () => closeRun(sessionId, { locale }), 'aria-label': t('panel.close'), title: t('panel.close') }, h(CloseIcon)),
+                )
+                : h('button', { type: 'button', className: 'dpc-iconbtn', onClick: () => closeRun(sessionId, { locale }), 'aria-label': t('panel.close'), title: t('panel.close') }, h(CloseIcon)),
             ),
             h('div', { className: 'dpc-tabs', role: 'tablist', 'aria-label': t('panel.tabs') },
               strategies.map((strategy, index) => {
@@ -827,13 +1191,13 @@ window.__ModuleLoader__.load({
               renderBody(),
             ),
             h('div', { className: 'dpc-foot' },
-              canApply && adoptedNow
+              canReplace && adoptedNow
                 ? h('button', { type: 'button', className: 'dpc-secondary', onClick: undo }, t('apply.undo'))
                 : null,
-              canApply && !adoptedNow
+              canReplace && !adoptedNow
                 ? h('button', { type: 'button', className: 'dpc-primary', onClick: adopt, title: draftChanged ? t('apply.stale') : undefined }, draftChanged ? t('apply.stale-action') : t('apply.use'))
                 : null,
-              canApply
+              canReplace
                 ? h('button', {
                   type: 'button', className: 'dpc-secondary',
                   onClick: () => {
@@ -850,10 +1214,16 @@ window.__ModuleLoader__.load({
                 ? h('button', { type: 'button', className: 'dpc-link', onClick: regenerate, disabled: snap.busy }, t('panel.retry-all'))
                 : null,
             ),
-            draftChanged && canApply && !adoptedNow
+            draftLost
+              ? h('div', { className: 'dpc-notice', role: 'status' },
+                h('strong', null, t('draft.lost')),
+                h('button', { type: 'button', className: 'dpc-link', onClick: restoreDraft }, t('draft.restore')),
+              )
+              : null,
+            draftChanged && canReplace && !adoptedNow
               ? h('p', { className: 'dpc-status', role: 'status' }, t('apply.stale'))
               : null,
-            h('p', { className: 'dpc-status' }, t('panel.tip')),
+            h('p', { className: 'dpc-status' }, draftChanged ? t('panel.stale-tip') : t('panel.tip')),
           ),
         );
       };
@@ -868,6 +1238,11 @@ window.__ModuleLoader__.load({
     }
 
     return {
+      // Test-only surface (enabled by test/client.test.mjs before the factory
+      // runs); the module loader ignores extra keys on the registration.
+      ...(typeof window !== 'undefined' && window.__DPC_TEST__ === true
+        ? { __test__: { store, recordFor, startRun, closeRun, cancelRun, reopenRun, finishOnSend, createSubmitWatch, pruneSessions, pruneRestingRuns, toastOf, writeDraft, MAX_RESTING_RUNS } }
+        : {}),
       inject: ['slots', 'locale'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }), 'prompt-choices: dictionaries');

@@ -146,3 +146,104 @@ test('truncated output is not applicable', () => {
   assert.ok(candidate.issues.some((i) => i.code === 'truncated'));
   assert.ok(candidate.prompt !== '');
 });
+
+test('ordered-list markers are structure, not hard facts: a rewrite into headings is applicable', () => {
+  const draft = '帮我排查登录失败的问题：\n1. 先看浏览器控制台报错\n2. 再检查服务端日志里的 requestId\n3. 给出可执行的修复步骤';
+  const rewrite = '## 目标\n排查登录失败的问题。\n## 要求\n- 先看浏览器控制台报错\n- 再检查服务端日志里的 requestId\n- 给出可执行的修复步骤';
+  const facts = extractFacts(draft);
+  assert.ok(!facts.some((f) => f.kind === 'number' && (f.value === '1' || f.value === '2' || f.value === '3')), JSON.stringify(facts));
+  assert.ok(facts.some((f) => f.kind === 'identifier' && f.value === 'requestId'));
+  const report = checkFidelity(draft, rewrite);
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.missing, []);
+  assert.deepEqual(report.missingNumbers, []);
+  const candidate = buildCandidate(STRATEGIES[1], draft, JSON.stringify({ prompt: rewrite }), { locale: 'zh' });
+  assert.equal(candidate.ok, true);
+  assert.deepEqual(candidate.issues, []);
+  assert.ok(!(candidate.warnings ?? []).some((w) => w.code === 'missing-facts' || w.code === 'missing-numbers'));
+});
+
+test('a real number is soft: dropping or changing it warns but never blocks', () => {
+  const dropped = checkFidelity('把超时改成 30 秒，重试 3 次，端口 8080', '把超时改成若干秒，重试 3 次，端口 8080');
+  // 8080 contains 30? No: "8080" does not contain the token "30"? It does not; check the boundary rule.
+  const changed = checkFidelity('重试 3 次', '重试 10 次');
+  assert.equal(changed.ok, true);
+  assert.deepEqual(changed.missingNumbers.map((f) => f.value), ['3']);
+  const candidate = buildCandidate(STRATEGIES[0], '把超时改成 30 秒', JSON.stringify({ prompt: '把超时改成若干秒' }), { locale: 'zh' });
+  assert.equal(candidate.ok, true);
+  assert.ok(candidate.warnings.some((w) => w.code === 'missing-numbers' && w.tokens.some((t) => t.value === '30')));
+  // A number adjacent to digits must not count as present: "1" is not kept by "10" or "v1".
+  const fake = checkFidelity('retry 1 times', 'retry 10 times');
+  assert.equal(fake.ok, true);
+  assert.deepEqual(fake.missingNumbers.map((f) => f.value), ['1']);
+  // The same number with a unit suffix or punctuation is present.
+  const kept = checkFidelity('等待 30 秒', '等待 30s 后再试');
+  assert.deepEqual(kept.missingNumbers, []);
+  assert.ok(dropped.missingNumbers.some((f) => f.value === '30'));
+});
+
+test('digits inside paths and file names are not re-extracted as bare numbers', () => {
+  const facts = extractFacts('读取 release/v2.3/notes-2026.md 和 config/v2.json 后重试 3 次');
+  const numbers = facts.filter((f) => f.kind === 'number').map((f) => f.value);
+  assert.ok(numbers.includes('3'), JSON.stringify(facts));
+  assert.ok(!numbers.includes('2'), JSON.stringify(facts));
+  assert.ok(!numbers.includes('2026'), JSON.stringify(facts));
+  const renamed = checkFidelity('读取 release/v2.3/notes-2026.md 后重试 3 次', '读取 release/v3/notes-2027.md 后重试 3 次');
+  assert.equal(renamed.ok, false);
+  assert.deepEqual(renamed.missing.map((f) => f.value), ['release/v2.3/notes-2026.md']);
+});
+
+test('a truncated reply surfaces truncation first, not a dropped-fact claim', () => {
+  const draft = '帮我排查登录失败：\n1. 先看浏览器控制台报错\n2. 再检查服务端日志\n3. 给出修复步骤';
+  const candidate = buildCandidate(STRATEGIES[1], draft, JSON.stringify({ prompt: '## 目标\n排查登录失败。\n- 先看浏览器控制台报错' }), { locale: 'zh', truncated: true });
+  assert.equal(candidate.ok, false);
+  // The cut-off reply lost only list items / soft numbers, so truncation is the sole issue.
+  assert.deepEqual(candidate.issues.map((i) => i.code), ['truncated']);
+  assert.equal(candidate.issues[0].tokens, undefined);
+  // Even if hard facts are also missing, the truncated issue must be present and first-checkable.
+  const both = buildCandidate(STRATEGIES[1], '请改 src/app.ts', JSON.stringify({ prompt: '请改进应用' }), { locale: 'zh', truncated: true });
+  assert.deepEqual(both.issues.map((i) => i.code), ['missing-facts', 'truncated']);
+});
+
+test('numeric categories: quantity with a unit, duration, percent, time, bare count', () => {
+  const facts = extractFacts('把超时改成 30 秒，重试 3 次，45% 通过，13:30 开始，1500ms，v2.3.1');
+  const byValue = Object.fromEntries(facts.map((f) => [f.value, f]));
+  assert.equal(byValue['30'].category, 'quantity');
+  assert.equal(byValue['3'].category, 'quantity');
+  assert.equal(byValue['45%'].category, 'percent');
+  assert.equal(byValue['13:30'].category, 'time');
+  assert.equal(byValue['1500ms'].category, 'duration');
+  assert.equal(byValue['v2.3.1'].kind, 'version', 'versions stay hard facts, not soft numbers');
+  const bare = extractFacts('有 12 个');
+  assert.equal(bare.find((f) => f.value === '12').category, 'quantity');
+  const alone = extractFacts('版本是 12');
+  assert.equal(alone.find((f) => f.value === '12').category, 'count');
+});
+
+test('numeric soft check understands unit equivalence, full-width digits and Chinese numerals', () => {
+  const kept = (draft, rewrite) => assert.deepEqual(checkFidelity(draft, rewrite).missingNumbers.map((f) => f.value), [], `${draft} -> ${rewrite}`);
+  const lost = (draft, rewrite) => assert.ok(checkFidelity(draft, rewrite).missingNumbers.length > 0, `${draft} -> ${rewrite}`);
+  kept('重试 3 次', '重试三次');
+  kept('重试 3 次', '重试三次即可');
+  kept('分三步完成', '分为 3 步完成');
+  kept('等待十二秒', '等待 12 秒');
+  kept('等待 30 秒', '等待 30s 后再试');
+  kept('等待 30 秒', '等待 30S 后再试');
+  kept('超时 ３０ 秒', '超时 30 秒');
+  kept('金额 1,000 元', '金额 1000 元');
+  kept('45% 的用户', '45%的用户');
+  kept('1500ms 超时', '1500ms 超时');
+  kept('三步并作两步', '三步并作两步，快速完成');
+  kept('一般来说可行', '一般来说可行');
+  lost('重试 3 次', '重试 10 次');
+  lost('分两步完成', '一次完成');
+  lost('分三步完成', '分四步完成');
+  lost('超时 1500ms', '超时 2000ms');
+  // 「第一步」is an ordinal, not a quantity: dropping it must not warn.
+  assert.deepEqual(checkFidelity('第一步先看日志', '先看日志').missingNumbers, []);
+  // Pure Chinese prose that is not about quantity is not extracted and cannot warn.
+  assert.equal(extractFacts('一般来说，这样就好').some((f) => f.kind === 'number'), false);
+  assert.equal(extractFacts('第一步先看日志').some((f) => f.kind === 'number'), false);
+  // A lone 一 before a measure word is the indefinite article, not a count.
+  assert.equal(extractFacts('一个人来完成').some((f) => f.kind === 'number'), false);
+});

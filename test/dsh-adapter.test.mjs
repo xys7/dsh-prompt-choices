@@ -206,3 +206,28 @@ test('withContext forwards capped context into every strategy prompt', async () 
     assert.ok(systems.every((s) => s.includes('最近的对话') && s.includes('主题色换成蓝色') && s.includes('originalPrompt')));
   });
 });
+
+test('recent context skips the draft being optimized and keeps both ends of long turns', async () => {
+  const long = '开头交代背景。' + '中间细节。'.repeat(180) + '最后请把登录按钮改成蓝色。';
+  const session = { readEvents: async () => [
+    { type: 'user/message', data: { content: [{ type: 'text', text: '上一个问题：帮我改风格' }] } },
+    { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: long }] } } },
+    { type: 'user/message', data: { content: [{ type: 'text', text: '把刚才那个改成蓝色' }] } },
+  ] };
+  const ctx = ctxWith(fakeLlm(async () => ({ text: '{"prompt":"x"}' })), { agents: { get: () => ({ session }) } });
+  const all = await readRecentTurns(ctx, 's1');
+  assert.equal(all.length, 3);
+  // The long assistant turn keeps head and tail instead of slicing the ask away.
+  const assistant = all.find((turn) => turn.role === 'assistant');
+  assert.ok(assistant.text.startsWith('开头交代背景。'));
+  assert.ok(assistant.text.endsWith('最后请把登录按钮改成蓝色。'));
+  assert.ok(assistant.text.includes(' … '));
+  assert.ok(Array.from(assistant.text).length <= 600 + 3);
+  // The draft currently being optimized is already sent separately: skip it.
+  const filtered = await readRecentTurns(ctx, 's1', '把刚才那个改成蓝色');
+  assert.deepEqual(filtered.map((t) => t.role), ['user', 'assistant']);
+  assert.ok(!filtered.some((t) => t.text === '把刚才那个改成蓝色'));
+  // Without a matching draft nothing is skipped.
+  const unrelated = await readRecentTurns(ctx, 's1', '另一段草稿');
+  assert.equal(unrelated.length, 3);
+});

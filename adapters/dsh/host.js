@@ -206,19 +206,33 @@ function textOfContent(content) {
     .map((block) => block.text).join('\n').trim();
 }
 
+/** Keep the head AND tail of a long turn; a tail truncation loses the reference. */
+function clipTurn(text, limit = 600) {
+  const chars = Array.from(text);
+  if (chars.length <= limit) return text;
+  const half = Math.floor(limit / 2);
+  return `${chars.slice(0, half).join('')} … ${chars.slice(chars.length - half).join('')}`;
+}
+
 /**
  * Read the tail of a live session's model-visible transcript as read-only
  * context. Returns [] when the session is not live or nothing usable exists;
  * context is an enhancement, never a reason to fail the optimization.
+ *
+ * When `draft` is given, a turn whose text is the draft currently being
+ * optimized is skipped: it is already sent separately as the original prompt
+ * and would otherwise be duplicated as "conversation so far".
  * @param {any} ctx
  * @param {string} sessionId
+ * @param {string} [draft]
  * @returns {Promise<Array<{role: 'user'|'assistant', text: string}>>}
  */
-export async function readRecentTurns(ctx, sessionId) {
+export async function readRecentTurns(ctx, sessionId, draft) {
   try {
     const agent = ctx.get('agents')?.get?.(sessionId);
     if (agent === undefined || agent === null) return [];
     const events = await agent.session.readEvents();
+    const wanted = typeof draft === 'string' ? draft.trim() : '';
     const turns = [];
     for (let i = events.length - 1; i >= 0 && turns.length < 4; i -= 1) {
       const event = events[i];
@@ -229,9 +243,11 @@ export async function readRecentTurns(ctx, sessionId) {
       else if (event.type === 'assistant/message') { role = 'assistant'; content = textOfContent(event.data?.message?.content); }
       else continue;
       if (content === '') continue;
-      // Skip the text of the message being optimized if it is already on the
-      // surface: it is sent separately as the draft.
-      turns.push({ role, text: Array.from(content).slice(0, 600).join('') });
+      // The message being optimized is sent separately as the draft; do not
+      // repeat it (or an identical earlier copy) as "recent conversation".
+      if (role === 'user' && wanted !== '' && content.trim() === wanted) continue;
+      // Keep both ends of a long turn: the tail often carries the actual ask.
+      turns.push({ role, text: clipTurn(content, 600) });
     }
     return turns.reverse();
   } catch {
@@ -279,7 +295,7 @@ export async function handleRequest(ctx, req, res, options = {}) {
     // attached when the browser explicitly asked for it.
     let context;
     if (body.withContext === true && typeof body.sessionId === 'string' && body.sessionId !== '') {
-      context = await readRecentTurns(ctx, body.sessionId);
+      context = await readRecentTurns(ctx, body.sessionId, request.draft);
     }
     const result = await runOptimization({
       request: { ...request, model, ...(context && context.length > 0 ? { context } : {}) },
