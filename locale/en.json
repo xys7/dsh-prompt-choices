@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Prompt choices",
+    "description": "One click turns your DSH draft into several differently-aimed rewritten prompts using the session's own model route. Pick one to replace the input, review the highlighted changes, then send when ready.",
+    "detail": "docs/DETAIL.md"
+  }
+}

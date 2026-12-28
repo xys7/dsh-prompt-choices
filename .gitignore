@@ -1,0 +1,6 @@
+# local-only / private notes (never published)
+docs/private-notes/
+node_modules/
+*.log
+.DS_Store
+.tmp/

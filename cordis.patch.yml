@@ -1,0 +1,8 @@
+# dsh-prompt-choices bundle patch: mounts the Host half and the Client half.
+# The Host half registers one authenticated route on DSH's own HTTP carrier
+# and shares the DSH session model route; no API key or extra server is added.
+- insert:
+    - id: prompt-choices
+      name: dsh-prompt-choices
+      config:
+        maxTokens: 4096

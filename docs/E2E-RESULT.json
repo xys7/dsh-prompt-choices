@@ -1,0 +1,27 @@
+{
+ "pass": [
+  "empty click shows hint, no panel",
+  "typing gives draft and clears stale toast",
+  "optimize opens panel with three strategy tabs (running or already settled on fast local model)",
+  "three distinct versions ready, first selected by default",
+  "draft untouched while choosing",
+  "all three body texts differ in substance",
+  "tab switch previews another version, draft stays",
+  "third version is distinct too",
+  "highlight view marks added/changed text",
+  "ArrowLeft moves selection between tabs",
+  "plain view shows full text with no highlight spans; it differs from the marked-up diff",
+  "apply replaces composer text with chosen version (headings preserved)",
+  "toolbar flips to Undo and note confirms not sent",
+  "undo restores the original draft exactly",
+  "after manual edit, Undo no longer offered (no clobber of user edits)",
+  "Escape closes panel, draft remains",
+  "draft edited mid-flight: no auto-overwrite, explicit confirm button shown",
+  "clicking Optimize while a finished panel is open starts a fresh run",
+  "while generating the button shows progress and the panel offers Cancel",
+  "Cancel aborts the run: button idle, no candidate becomes ready, cancelled note shown when panel stays, draft untouched",
+  "after cancel, the in-flight model replies never reopen the panel or change the draft",
+  "Escape closes the cancelled panel; draft stays"
+ ],
+ "fail": []
+}
