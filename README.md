@@ -82,15 +82,45 @@ dsh plugin --profile desktop add ./dsh-prompt-choices
 
 ## 界面预览（隔离实验环境，模型为本地 mock）
 
-> 以下截图来自较早的隔离实验版本，用于展示基本布局；最新界面（渐进呈现、并排对比对照表、提醒展开、撤销收起 toast 等）以实际运行效果为准。
+> 截图更新于 2026-12-29，取自本机真实 DSH `0.4.0-rc.1` 的隔离 Web 实例（独立 `DSH_HOME` 与全新 `web` profile，headless Chrome 1280×860）。模型请求全部指向本地 mock 网关（`mocklab/mock-prompt-model` 等模拟模型名），**没有使用真实模型或真实凭据**；插件代码、DSH 自带 React 运行时与主题均为真实产物。界面文字为简体中文、系统语言中文，暗色为 DSH 默认主题。
+
+### 基本流程
 
 | 三份候选 + 改动高亮（暗色） | 替换输入框后（可撤销） |
 |---|---|
 | ![options](docs/screenshots/01-options-dark.png) | ![applied](docs/screenshots/02-applied-dark.png) |
 
-| 生成中 | 草稿被改后的过期保护 | 亮色主题 |
+| 生成中（三版都未就绪） | 渐进呈现（1/3 就绪） | 草稿被改后的过期保护（暗色） |
 |---|---|---|
-| ![running](docs/screenshots/05-running.png) | ![stale](docs/screenshots/04-stale-warning.png) | ![light](docs/screenshots/03-options-light.png) |
+| ![running](docs/screenshots/05-running.png) | ![streaming](docs/screenshots/05b-streaming-dark.png) | ![stale warning](docs/screenshots/04-stale-warning.png) |
+
+| 亮色主题 |
+|---|
+| ![light](docs/screenshots/03-options-light.png) |
+
+> 说明：`05-running.png` 拍的是真正在生成中的瞬间——工具栏「优化中…」、面板头有「取消」、三个标签都是「· 生成中…」、正文显示「正在用 DSH 并行生成 3 个版本…」。`05b-streaming-dark.png` 是渐进呈现的瞬间——工具栏「优化中 1/3」，一个标签已带 `+33 −0` 可先用，其余仍「· 生成中…」，正文仍显示可继续编辑的提示。
+>
+> 截图注：`01-options-dark.png` 中面板头显示 `优化模型：跟随当前会话（mock-prompt-model）▾`，右侧 `mocklab/mock-prompt-model` 是当前会话解析到的模型路由；标签徽标为相对原稿的新增/删改字数与语义差异（如 `+新增：链接`），`!1` 表示有 1 项软提醒。`02-applied-dark.png` 顶部绿色提示「已替换输入框内容，尚未发送。可以继续修改，或直接发送。」；底部出现「撤销，恢复我的原稿」。`03-options-light.png` 是刚生成完的亮色界面。
+
+### 新功能界面
+
+| 优化模型菜单（profile 级，工具栏 `▾` 或面板「优化模型」打开） | 并排对比（按段落行对齐） |
+|---|---|
+| ![model menu](docs/screenshots/06-model-menu.png) | ![compare](docs/screenshots/07-compare-dark.png) |
+
+| 提醒折叠（摘要直说改了什么） | 提醒展开（白话标题 + 证据 + 不阻止使用说明） |
+|---|---|
+| ![warning collapsed](docs/screenshots/08-warning-collapsed.png) | ![warning expanded](docs/screenshots/09-warning-expanded.png) |
+
+| 收起面板后的 toast +「撤销收起」 | 单版本重试（只重新请求失败的那一版） |
+|---|---|
+| ![closed toast](docs/screenshots/10-closed-toast.png) | ![retry one](docs/screenshots/11-retry-one.png) |
+
+| 发送成功后自动收起（toast 说明结果仍保留） | 重新打开已发送结果时的 handoff 提示 |
+|---|---|
+| ![sent closed](docs/screenshots/12-sent-closed.png) | ![handoff](docs/screenshots/13-handoff.png) |
+
+> 说明：以上截图中的 `mocklab/mock-prompt-model`、`mock-prompt-lite`、`mock-prompt-pro`、`mock-prompt-alt` 等模型名与本地 mock 回复均为测试数据；`06-model-menu.png` 的模型目录是隔离 profile 里手写的 mock Provider 分组，用于展示按 provider 分组 +「跟随当前会话」置顶的菜单结构，并非某一台机器的真实可用模型列表。`09-warning-expanded.png` 中的 `https://docs.example/retry` 是 mock 回复故意多出的链接，用来演示提醒的新证据文案，并非插件真实调用外部地址。`11-retry-one.png` 的失败由 mock 网关对「结构清晰」方向返回一次空 prompt 触发，用来展示单版本重试按钮。
 
 ## 项目结构
 
@@ -135,7 +165,7 @@ dsh-prompt-choices/
 
 - **工具栏箭头菜单修复验证（真实 React 19 + 真实 headless Chrome）**：用 DSH 安装包内的 React 生产包挂载真实 `client.js`，以真实浏览器的 `PointerEvent` / `mousedown` / `mouseup` / `click` 按压序列走查工具栏箭头菜单，16 项检查全部通过、0 控制台错误。覆盖：打开菜单后按下并点选 DeepSeek-V4-Pro、GPT-5.2 均正确发出 `PUT {model:{provider:'cpa',model:…}}`，菜单收起、toast 提示、箭头标题更新；切回「跟随当前会话」发出 `PUT {model:null}`；之后点「优化」使用刚保存的固定模型；点菜单外部或再点箭头正常收起。说明：这同样是一次性临时脚本（已清理，不在仓库内）；可重复的回归用例在 `test/client.test.mjs`（模拟捕获阶段 `mousedown` → 点选 → `PUT` → 标题更新，以及点外部关闭、点箭头不抢先关闭）。
 
-- **真实 DSH 实例 E2E（较早版本，22 项断言全部通过，0 控制台错误）**：在隔离的 web profile 中用真实 headless Chrome 走完整流程——空草稿提示、输入、优化、三候选切换、箭头键切换、纯文本视图、写回、撤销恢复精确原文、手改后不能再撤销、关闭面板、生成中改草稿的过期保护、取消后迟到响应不生效、Esc 关闭。**模型上游使用了仅限测试的本地 OpenAI 兼容 mock 网关**并经 DSH 真实 `llm-pi-ai` 适配器调用（真实流式，三次调用分别带三个系统契约）；截图见 `docs/screenshots/`，断言结果见 `docs/E2E-RESULT.json`。该轮 E2E 早于后来的渐进呈现、单版本重试、提醒新文案、并排对比、撤销收起等界面改动，**最新界面尚未在真实 DSH 桌面窗口里复跑 E2E**。
+- **真实 DSH 实例 E2E（较早版本，22 项断言全部通过，0 控制台错误）**：在隔离的 web profile 中用真实 headless Chrome 走完整流程——空草稿提示、输入、优化、三候选切换、箭头键切换、纯文本视图、写回、撤销恢复精确原文、手改后不能再撤销、关闭面板、生成中改草稿的过期保护、取消后迟到响应不生效、Esc 关闭。**模型上游使用了仅限测试的本地 OpenAI 兼容 mock 网关**并经 DSH 真实 `llm-pi-ai` 适配器调用（真实流式，三次调用分别带三个系统契约）；截图见 `docs/screenshots/`，断言结果见 `docs/E2E-RESULT.json`。该轮 E2E 早于后来的渐进呈现、单版本重试、提醒新文案、并排对比、撤销收起等界面改动。**2026-12-29 已在本机真实 DSH `0.4.0-rc.1` 的隔离 Web 实例中（headless Chrome，mock 模型网关）用真实界面重拍 `docs/screenshots/` 的 13 张截图**，并走通了生成中、渐进就绪、并排对比、提醒折叠/展开、替换与撤销、过期保护、单版本重试、收起/撤销收起 toast、发送后自动收起与 handoff；仍**未在真实模型在线环境**走完整流程。
 
 - **真实 DSH 桌面实例加载**：已确认插件加载，客户端槽位 `conversation.input.right#prompt-choices` 与 `conversation.input.overlay#prompt-choices-panel` 均为 active；路由 `/plugin/prompt-choices/optimize` 未认证返回 401（DSH 默认“required”校验生效）。优化模型新增的 `/plugin/prompt-choices/model-config` 路由与真实 `configEditor.edit()` 的写入尚未在本机运行中的 DSH 里实际触发过（本轮通过真实 HTTP 形态的 Node 测试与假 `configEditor` 验证）。
 - **DSH `0.4.0-rc.1` 升级兼容性与开放版本范围核对（`2026-12-29`）**：本机 DSH 从 `0.3.0-rc.5` 升到 `0.4.0-rc.1` 后，`engines.dsh` 先由 `^0.3.0-rc.5` 放宽为 `^0.3.0-rc.5 || ^0.4.0-rc.1` 以兼容 `0.4.0-rc.1`，随后按用户要求改为只限制最低版本的开放范围 `>=0.3.0-rc.5`。按 DSH 的校验规则（`semver.satisfies(runtimeVersion, range, { includePrerelease: true })`）核对：运行中的 `0.4.0-rc.1` 匹配；`0.3.0-rc.4` 不匹配；`0.3.0-rc.5`、`0.3.0`、`0.4.x`、`0.5.0`、`1.0.0` 均匹配。通过运行中的 `plugin_manager` 确认插件 bundle 不再报 `incompatible-version`（列表条目无 `error`）、插件行 `prompt-choices` 为 `active`，`/plugin/prompt-choices/model-config` 与 `/plugin/prompt-choices/optimize` 重新注册（未认证请求返回 401）；通过运行中的客户端槽位检查确认 `conversation.input.right` 的 `prompt-choices` 与 `conversation.input.overlay` 的 `prompt-choices-panel` 均为 `active`。静态核对了 DSH 0.4.0 的升级指南与 `ctx.llm.stream`、`modelController.catalog()`、`agents`、`configEditor.edit()`、`webServer.register()`、`ctx.slots`、`ctx.locale`、`useInput`/`useProjection`/`useSessions`/`useSession` 等接口，未发现需要改代码的破坏性变更。**尚未在 0.4.0-rc.1 下用真实浏览器点一次「优化」走完整流程**（该轮升级后只做了运行态注册、兼容性校验与接口核对，完整界面行为仍待桌面端手工确认）。
@@ -166,6 +196,7 @@ dsh-prompt-choices/
 
 ### 2026-12-29
 
+- **刷新文档截图并补充新功能界面**——`docs/screenshots/` 的 5 张旧图替换为按当前界面重拍的截图（`01` 候选与改动高亮、`02` 替换后、`03` 亮色、`04` 过期保护、`05` 真正的生成中），并新增 9 张新功能截图：`05b` 渐进呈现（1/3 就绪）、`06` 优化模型菜单（按 provider 分组、跟随当前会话置顶）、`07` 并排对比、`08`/`09` 提醒折叠与展开、`10` 收起 toast 与「撤销收起」、`11` 单版本重试、`12` 发送后自动收起、`13` 发送后重新打开的 handoff 提示（`04` 过期保护为保持原链接沿用旧文件名，内容已重拍）。全部在本机真实 DSH `0.4.0-rc.1` 的隔离 Web 实例里用 headless Chrome 与本地 mock 模型网关实拍，未使用真实模型或真实凭据；README「界面预览」改为分组展示并去掉旧的「截图来自较早版本」免责声明，新增关于 mock 模型名/模型目录/测试链接的说明。本次仅文档与截图变更，无代码改动。
 - **兼容 DSH 0.4.x / 开放版本范围**——DSH 升级到 `0.4.0-rc.1` 后，插件因 `engines.dsh` 原为 `^0.3.0-rc.5`（按 SemVer 只覆盖 `0.3.x`）被报 `incompatible-version` 而禁用。对照 DSH 0.4.0 的升级指南逐项核对插件用到的接口（`ctx.llm.stream`、`modelController.catalog()`、`agents`、`configEditor.edit()`、`webServer.register()`、客户端槽位 `conversation.input.right` / `conversation.input.overlay` 及 `ctx.slots`、`ctx.locale` 等）后，先将 `engines.dsh` 放宽为 `^0.3.0-rc.5 || ^0.4.0-rc.1`（保留 0.3 支持；不申请版本豁免），再按用户要求改为只限制最低版本的开放范围 `>=0.3.0-rc.5`，让后续 DSH 升级不再因声明区间被拒。在本机 DSH `0.4.0-rc.1` 上已确认插件 bundle 被接受、Host 路由 `model-config` / `optimize` 重新注册（未认证 401）、两个客户端槽位注册为 active。
 - **修复：工具栏箭头菜单点选优化模型不生效**（`c82ea2c`）——在「✦ 优化」旁的 `▾` 菜单里点选模型时，菜单此前会在按下（`mousedown`）阶段被外部点击监听误判为「点在外面」而提前收起，随后的 `click` 无从触发；面板标题区的选择器不受影响。现在菜单与箭头通过回调 ref 提供真实 DOM 节点做包含判断：按下菜单项不再收起，点选即保存、提示并更新箭头标题；点菜单外部或再点箭头仍会收起，`Esc` 只关菜单。工具栏与面板共用同一个 `OptimizerModelMenu`，行为一致。仅客户端改动，刷新 DSH 页面即可生效（宿主代码无变化）。
 - **优化模型可切换（profile 级）**（`cfc6c64`；工具栏箭头菜单的修复见上条 `c82ea2c`）——默认跟随当前会话；可在工具栏箭头或面板标题区「优化模型」菜单里，从 DSH「可用模型」目录（按 provider 分组）中固定另一个模型，菜单置顶「跟随当前会话（解析到的模型名）」。选择经 Host 的 `configEditor.edit()` 保存到当前 profile 的 `cordis.patch.yml`（`optimizerModel`，`null` 即跟随），对当前 profile 全部会话生效，不改 DSH 会话自己的模型，也不需要另配凭据；可用目录来自 `modelController.catalog()`（未挂载时回退 `ctx.llm` 注册表）。固定模型不可用时请求在消耗调用前报 `optimizer-model-unavailable`，菜单中该项仍显示为已选并标「不可用」，不会静默回退；切换只影响之后新开的优化与「重新生成」，进行中/已完成的一轮和单版本重试沿用发起时的路由。详见上文「优化模型设置（profile 级）」。
