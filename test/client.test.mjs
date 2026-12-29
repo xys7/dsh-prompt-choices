@@ -2691,3 +2691,145 @@ test('optimizer model: a fixed model missing from the catalog is flagged unavail
   call3.resolve(response(candidatesFor(world.input.draft)));
   await run3;
 });
+
+// ----------------------------------------------- panel placement (portal to body)
+test('panel placement: above with room, below when above is cramped, clamped inside a tiny viewport', () => {
+  const client = loadClient();
+  const place = client.computePanelPlacement;
+  assert.equal(typeof place, 'function', 'placement helper is exposed for tests');
+  // Docked composer near the bottom (active transcript at 1280x860).
+  const docked = place({ anchor: { top: 730, bottom: 730, left: 421, right: 1133, width: 712 }, viewportWidth: 1280, viewportHeight: 860 });
+  assert.equal(docked.placement, 'above');
+  assert.equal(docked.bottom, 136, 'bottom = vh - anchorTop + gap');
+  assert.equal(docked.left, 421);
+  assert.equal(docked.width, 712);
+  assert.equal(docked.maxHeight, 520, 'preferred max height when room allows');
+
+  // New-session hero centered composer: above room is smaller than preferred
+  // but still the better side → above, capped to the real room.
+  const hero = place({ anchor: { top: 422, bottom: 422, left: 421, right: 1133, width: 712 }, viewportWidth: 1280, viewportHeight: 860 });
+  assert.equal(hero.placement, 'above');
+  assert.equal(hero.maxHeight, 408, 'panel is capped to the space above the centered composer');
+  assert.ok(hero.bottom > 0, 'panel stays anchored just above the composer instead of running off the top');
+
+  // Viewport so short that the room above drops below the minimum usable
+  // height while the room below is bigger: the panel opens below the
+  // composer instead of being clipped.
+  const lowRoom = place({ anchor: { top: 180, bottom: 260, left: 421, right: 1133, width: 712 }, viewportWidth: 1280, viewportHeight: 560 });
+  assert.equal(lowRoom.placement, 'below');
+  assert.equal(lowRoom.top, 266, 'opens 6px under the composer card');
+  assert.equal(lowRoom.maxHeight, 286, 'height capped to the space below');
+
+  // 620px-tall window with a centered composer: above still wins (286px of
+  // room beats the 194px below) and is clamped instead of running off-screen.
+  const shortHero = place({ anchor: { top: 302, bottom: 418, left: 421, right: 1133, width: 712 }, viewportWidth: 1280, viewportHeight: 620 });
+  assert.equal(shortHero.placement, 'above');
+  assert.equal(shortHero.maxHeight, 288, 'clamped to the 288px above, never negative');
+  assert.ok(shortHero.bottom > 0);
+
+  // Tiny viewport where neither side has meaningful room: keep a usable
+  // in-viewport box rather than a negative-height panel.
+  const tiny = place({ anchor: { top: 20, bottom: 100, left: 10, right: 300, width: 290 }, viewportWidth: 320, viewportHeight: 120 });
+  assert.equal(tiny.placement, 'inside');
+  assert.equal(tiny.top, 8);
+  assert.equal(tiny.maxHeight, 120, 'never collapses below a usable minimum');
+  assert.equal(tiny.width, 304, 'clamped to the viewport width');
+
+  // Missing anchor geometry still yields a sane viewport-filling placement.
+  const none = place({ anchor: null, viewportWidth: 900, viewportHeight: 700 });
+  assert.equal(none.placement, 'inside');
+  assert.ok(none.width >= 240 && none.maxHeight === 520);
+});
+
+test('panel is portalled to document.body with fixed placement when react-dom is available', async () => {
+  const fs2 = await import('node:fs');
+  const vm2 = await import('node:vm');
+  const source = fs2.readFileSync(new URL('../client.js', import.meta.url), 'utf8');
+  const portalled = [];
+  const effects = [];
+  const React = {
+    createElement: (type, props, ...children) => ({ $$el: true, type, props: { ...(props || {}), children } }),
+    Fragment: Symbol('Fragment'), Component: class { constructor(props) { this.props = props; } },
+    useCallback: (fn) => fn,
+    useEffect: (fn) => { effects.push(fn); return undefined; },
+    useRef: (v) => ({ current: v }),
+    useState: (v) => [typeof v === 'function' ? v() : v, () => {}],
+    useSyncExternalStore: (_s, get) => get(),
+  };
+  const sandbox = {
+    console, AbortController, setTimeout, clearTimeout, navigator: {}, TextDecoder,
+    addEventListener: () => {}, removeEventListener: () => {}, requestAnimationFrame: () => 0,
+    document: {
+      body: { id: 'body' },
+      addEventListener: () => {}, removeEventListener: () => {},
+      querySelector: (sel) => {
+        if (sel === '[data-composer-overlay]') return { getBoundingClientRect: () => ({ left: 421, right: 1133, top: 422, bottom: 422, width: 712, height: 0 }) };
+        return null;
+      },
+      activeElement: null,
+    },
+    innerWidth: 1280, innerHeight: 860,
+    Map, Set, Promise, JSON, Object, Array, Number, Math, String, RegExp, Error, Uint32Array, Uint16Array,
+  };
+  sandbox.window = sandbox;
+  let registration;
+  sandbox.__ModuleLoader__ = { load(entry) { registration = entry; } };
+  sandbox.__DPC_TEST__ = true;
+  vm2.createContext(sandbox);
+  vm2.runInContext(source, sandbox, { filename: 'client.js' });
+  let pendingRequest = null;
+  sandbox.fetch = () => { pendingRequest = createNdjsonStream(); return Promise.resolve(pendingRequest.response); };
+  const app = registration.factory((name) => {
+    if (name === 'react') return React;
+    if (name === 'react-dom') return { createPortal: (node, container) => { portalled.push({ node, container }); return { $$portal: true, node, container }; } };
+    throw new Error('unexpected require ' + name);
+  });
+  const entries = {};
+  app.apply({
+    effect: (fn) => fn(), locale: { register: () => () => {}, subscribe: () => () => {}, getSnapshot: () => ({ active: 'zh' }) },
+    slots: { inject: (_n, f) => f(), register: (def, component) => { entries[def.name] = component; return () => {}; } },
+  });
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [], session: {}, sessions: { phase: 'ready', ids: ['A'], byId: { A: {} } } };
+  const client = app.__test__;
+  const run = client.startRun({ draft, rev: 1, model: { provider: 'p', model: 'm' }, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  pendingRequest.push({ type: 'done', ok: true, candidates: candidatesFor(draft), model: 'p/m' });
+  pendingRequest.end();
+  await run;
+
+  const Panel = entries['conversation.input.overlay'];
+  const expand = (node) => {
+    if (node === null || node === undefined || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (node.$$portal) return node;
+    if (typeof node.type === 'function') {
+      if (node.type.prototype && node.type.prototype.render) { const inst = new node.type(node.props); inst.props = node.props; inst.state = {}; return expand(inst.render()); }
+      return expand(node.type(node.props));
+    }
+    if (Array.isArray(node.props?.children)) return { ...node, props: { ...node.props, children: node.props.children.map(expand) } };
+    return node;
+  };
+  const props = {
+    sessionId: 'A', inputActions: { setDraft: () => {} },
+    useInput: (sel) => sel(world.input), useProjection: () => undefined,
+    useSession: (sel) => sel(world.session), useSessions: (sel) => sel(world.sessions),
+  };
+  const tree = expand(Panel(props));
+  const portal = portalled[portalled.length - 1];
+  assert.ok(portal, 'createPortal was used for the open panel');
+  assert.equal(portal.container.id, 'body', 'panel is portalled to document.body, outside the composer scroll container');
+  const findPanel = (n) => {
+    if (!n || typeof n !== 'object') return null;
+    if (n.type === 'div' && n.props?.className === 'dpc-panel') return n;
+    if (Array.isArray(n.props?.children)) { for (const c of n.props.children) { const hit = findPanel(c); if (hit) return hit; } }
+    return null;
+  };
+  const panel = findPanel(portal.node);
+  assert.ok(panel, 'panel element is inside the portal');
+  assert.equal(panel.props['data-dpc-placement'], 'fixed', 'panel uses fixed placement');
+  assert.equal(panel.props['data-dpc-side'], 'above', 'composer high enough → opens above');
+  assert.equal(panel.props.style.bottom, '444px', 'bottom = 860 - 422 + 6');
+  assert.equal(panel.props.style.left, '421px');
+  assert.equal(panel.props.style.width, '712px');
+  assert.equal(panel.props.style.maxHeight, '408px', 'height capped to the space above the centered composer');
+});

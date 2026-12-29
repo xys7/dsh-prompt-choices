@@ -12,10 +12,125 @@ window.__ModuleLoader__.load({
   id: 'dsh-prompt-choices',
   factory(require) {
     const React = require('react');
+    let ReactDOM = null;
+    try { ReactDOM = require('react-dom'); } catch { ReactDOM = null; }
+    const createPortal = typeof ReactDOM?.createPortal === 'function' ? ReactDOM.createPortal : null;
     const h = React.createElement;
     const NS = 'prompt-choices';
     const ENDPOINT = '/plugin/prompt-choices/optimize';
     const MAX_DRAFT_CHARS = 6000;
+
+    // ------------------------------------------------- panel placement (pure)
+    // The DSH composer lives inside its scroll container and, in a new
+    // session ("hero" phase), sits vertically centered rather than docked at
+    // the bottom. An absolutely positioned panel anchored to the composer
+    // card would be clipped by that scroll container's top edge whenever the
+    // card is low on the screen. So the panel is portalled to <body> and
+    // fixed-positioned: these pure helpers compute where it fits and how
+    // tall it may be. Inputs are plain geometry; nothing here touches the DOM.
+    const PANEL_PREFERRED_MAX = 520;
+    const PANEL_GAP = 6;
+    const PANEL_MIN_HEIGHT = 220;
+    const PANEL_EDGE = 8;
+
+    /**
+     * Pick the opening direction and size for the fixed panel from geometry.
+     * @param {object} input
+     * @param {{top:number,bottom:number,left:number,right:number,width:number}} input.anchor
+     * @param {number} input.viewportWidth
+     * @param {number} input.viewportHeight
+     * @param {number} [input.preferredMax]
+     * @returns {{ placement: 'above'|'below'|'inside', top: number, left: number,
+     *   width: number, maxHeight: number, arrow: boolean }}
+     */
+    function computePanelPlacement(input) {
+      const a = input && typeof input === 'object' ? input.anchor : null;
+      const vw = Math.max(1, Number(input?.viewportWidth) || 0);
+      const vh = Math.max(1, Number(input?.viewportHeight) || 0);
+      const pref = Number(input?.preferredMax) > 0 ? Number(input.preferredMax) : PANEL_PREFERRED_MAX;
+      if (a === null || a === undefined) {
+        return { placement: 'inside', top: PANEL_EDGE, bottom: null, left: PANEL_EDGE, width: Math.max(200, vw - PANEL_EDGE * 2), maxHeight: pref, arrow: false };
+      }
+      const left = Math.max(PANEL_EDGE, Number(a.left) || 0);
+      const right = Math.min(vw - PANEL_EDGE, Number(a.right) || (left + (Number(a.width) || 0)));
+      const width = Math.max(240, Math.min(Math.max(240, right - left), Math.max(240, vw - PANEL_EDGE * 2)));
+      const anchorTop = Number.isFinite(a.top) ? a.top : 0;
+      const anchorBottom = Number.isFinite(a.bottom) ? a.bottom : anchorTop;
+      const above = Math.floor(anchorTop - PANEL_GAP - PANEL_EDGE);
+      const below = Math.floor(vh - anchorBottom - PANEL_GAP - PANEL_EDGE);
+      // Neither side can hold a usable panel (tiny viewport): pin it inside
+      // the viewport margins instead of producing a sliver off-screen.
+      if (above < PANEL_MIN_HEIGHT && below < PANEL_MIN_HEIGHT) {
+        return {
+          placement: 'inside', top: PANEL_EDGE, bottom: null, left: PANEL_EDGE,
+          width: Math.max(200, vw - PANEL_EDGE * 2), maxHeight: Math.max(120, vh - PANEL_EDGE * 2), arrow: false,
+        };
+      }
+      // Prefer opening upward (as the plugin always has). It is acceptable
+      // whenever there is at least PANEL_MIN_HEIGHT worth of room above, or
+      // when the room above is at least as good as the room below.
+      const preferAbove = above >= PANEL_MIN_HEIGHT || above >= below;
+      if (preferAbove && above > 0) {
+        return {
+          placement: 'above', top: null, bottom: Math.max(0, Math.round(vh - anchorTop + PANEL_GAP)),
+          left, width, maxHeight: Math.min(pref, above), arrow: false,
+        };
+      }
+      if (below > 0) {
+        return {
+          placement: 'below', top: Math.ceil(anchorBottom + PANEL_GAP), bottom: null,
+          left, width, maxHeight: Math.min(pref, below), arrow: false,
+        };
+      }
+      // Neither side fits (tiny viewport): pin inside the viewport margins.
+      return {
+        placement: 'inside', top: PANEL_EDGE, bottom: null, left: PANEL_EDGE,
+        width: Math.max(200, vw - PANEL_EDGE * 2), maxHeight: Math.max(120, vh - PANEL_EDGE * 2), arrow: false,
+      };
+    }
+
+    /** Compute placement from the current live viewport and composer geometry. */
+    function currentPanelPlacement() {
+      try {
+        if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+        const anchor = readPanelAnchor(null);
+        if (anchor === null && typeof document.querySelector !== 'function') return null;
+        return computePanelPlacement({
+          anchor,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+        });
+      } catch {
+        return null;
+      }
+    }
+
+    /** Read the composer/overlay anchor geometry for the panel placement. */
+    function readPanelAnchor(panelEl) {
+      try {
+        if (typeof document === 'undefined') return null;
+        const overlay = document.querySelector('[data-composer-overlay]');
+        const anchorEl = overlay && typeof overlay.getBoundingClientRect === 'function' ? overlay : null;
+        let rect = anchorEl !== null ? anchorEl.getBoundingClientRect() : null;
+        if (rect === null || (rect.width === 0 && rect.height === 0)) {
+          const seat = document.querySelector('[data-composer-seat]');
+          if (seat && typeof seat.getBoundingClientRect === 'function') rect = seat.getBoundingClientRect();
+        }
+        if (rect === null) {
+          const btn = panelEl && typeof panelEl.closest === 'function' ? panelEl : null;
+          const host = btn !== null ? btn : null;
+          if (host !== null) rect = host.getBoundingClientRect();
+        }
+        if (rect === null) return null;
+        const left = rect.left;
+        const top = rect.top;
+        const right = rect.width > 0 ? rect.right : (rect.right ?? left);
+        const bottom = rect.height > 0 ? rect.bottom : top;
+        return { top, bottom, left, right, width: Math.max(0, right - left) };
+      } catch {
+        return null;
+      }
+    }
 
     // ------------------------------------------------------------------ i18n
     const DICT = {
@@ -355,12 +470,31 @@ window.__ModuleLoader__.load({
       'border:0.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));border-radius:12px;',
       'background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-card-fill,#fff));',
       'box-shadow:0 12px 32px rgba(0,0,0,.22);color:var(--dsw-alias-label-primary,#111827);font-size:13px;line-height:1.5;text-align:left}',
+      '.dpc-panel[data-dpc-placement="fixed"]{position:fixed;right:auto;bottom:auto;z-index:2147483000;max-height:none;overflow:hidden}',
+      // Fixed (portalled) mode: header, tabs, notices and the action row keep
+      // their natural size; the middle body region is the only scroller and
+      // absorbs whatever height is left inside the computed max-height.
+      '.dpc-panel[data-dpc-placement="fixed"] > .dpc-head,',
+      '.dpc-panel[data-dpc-placement="fixed"] > .dpc-tabs,',
+      '.dpc-panel[data-dpc-placement="fixed"] > .dpc-notice,',
+      '.dpc-panel[data-dpc-placement="fixed"] > .dpc-actions,',
+      '.dpc-panel[data-dpc-placement="fixed"] > .dpc-status{flex:none}',
+      '.dpc-panel[data-dpc-placement="fixed"] > .dpc-panelscroll > .dpc-panelbody{flex:1 0 auto}',
+      '.dpc-panelscroll{display:contents}',
+      '.dpc-panel[data-dpc-placement="fixed"] > .dpc-panelscroll{display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}',
+      '.dpc-panel[data-dpc-placement="fixed"] > .dpc-panelscroll > *{flex-shrink:0}',
+      // In fixed mode the middle region is the one scroller: the preview and
+      // the compare table grow to their natural height instead of nesting a
+      // second scroll container whose overscroll-behavior would swallow wheel
+      // events before they reach the outer scroller.
+      '.dpc-panel[data-dpc-placement="fixed"] .dpc-body,',
+      '.dpc-panel[data-dpc-placement="fixed"] .dpc-compare{overflow-y:visible;max-height:none;overscroll-behavior:auto}',
       '.dpc-head{display:flex;align-items:center;gap:8px;flex:none}',
       '.dpc-title{flex:1;min-width:0;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,#111827)}',
       '.dpc-sub{flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--dsw-alias-label-secondary,#6b7280)}',
       '.dpc-iconbtn{display:inline-flex;align-items:center;justify-content:center;flex:none;height:24px;min-width:24px;padding:0 6px;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,#6b7280);font:inherit;font-size:12px;line-height:1;cursor:pointer;white-space:nowrap}',
       '@media (hover:hover){.dpc-iconbtn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#111827)}}',
-      '.dpc-status{margin:0;font-size:12px;color:var(--dsw-alias-label-secondary,#6b7280)}',
+      '.dpc-status{margin:0;flex:none;font-size:12px;color:var(--dsw-alias-label-secondary,#6b7280)}',
       '.dpc-status[role="alert"]{color:var(--dsw-alias-state-error-primary,#dc2626)}',
       '.dpc-tabs{display:flex;gap:4px;flex:none;flex-wrap:wrap}',
       '.dpc-tab{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.28));border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#6b7280);font:inherit;font-size:12px;line-height:1;cursor:pointer;white-space:nowrap}',
@@ -404,7 +538,7 @@ window.__ModuleLoader__.load({
       '.dpc-secondary:disabled{opacity:.5;cursor:default}',
       '.dpc-secondary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px}',
       '.dpc-link{border:none;background:none;padding:0;color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary,#4176e6));font:inherit;font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}',
-      '.dpc-toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:99;padding:6px 12px;border-radius:999px;font-size:12px;background:var(--dsw-alias-toast-bg,var(--dsw-alias-bg-layer-3,#333));color:var(--dsw-alias-hovercard-label-primary,var(--dsw-alias-label-primary,#111827));border:0.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));box-shadow:0 6px 20px rgba(0,0,0,.2);pointer-events:none}',
+      '.dpc-toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:2147483001;padding:6px 12px;border-radius:999px;font-size:12px;background:var(--dsw-alias-toast-bg,var(--dsw-alias-bg-layer-3,#333));color:var(--dsw-alias-hovercard-label-primary,var(--dsw-alias-label-primary,#111827));border:0.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));box-shadow:0 6px 20px rgba(0,0,0,.2);pointer-events:none}',
       '.dpc-warning{padding:0;overflow:hidden}',
       '.dpc-warn-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border:none;background:transparent;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:pointer;line-height:1.5}',
       '.dpc-warn-toggle:hover{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#b45309) 8%,transparent)}',
@@ -1989,6 +2123,7 @@ window.__ModuleLoader__.load({
         const [copied, setCopied] = React.useState(false);
         const [warnOpen, setWarnOpen] = React.useState(false);
         const [modelMenuOpen, setModelMenuOpen] = React.useState(false);
+        const [placement, setPlacement] = React.useState(() => currentPanelPlacement());
         const panelRef = React.useRef(null);
         const modelBtnRef = React.useRef(null);
         const modelMenuRef = React.useRef(null);
@@ -1998,6 +2133,52 @@ window.__ModuleLoader__.load({
         // Hidden = sent/closed; the record (and an in-flight request) survives.
         const hasSession = typeof sessionId === 'string' && sessionId !== '';
         const open = hasSession && (snap.phase === 'running' || snap.phase === 'done') && snap.hidden !== true;
+        // Portal the panel to <body> and position it fixed whenever the host
+        // provides react-dom: the DSH composer's ancestors clip (and cannot
+        // scroll) an absolutely positioned panel above a tall or centered
+        // composer. Without createPortal (older hosts/tests) fall back to the
+        // original absolute placement above the composer.
+        const portalEnabled = typeof createPortal === 'function' && typeof document !== 'undefined' && document.body !== null && document.body !== undefined;
+        // Keep the fixed panel inside the viewport: measure the composer's
+        // overlay anchor and recompute on resize, transcript scroll, composer
+        // growth and panel content changes.
+        React.useEffect(() => {
+          if (!open || !portalEnabled) return undefined;
+          const recompute = () => {
+            if (typeof window === 'undefined' || typeof document === 'undefined') return;
+            const anchor = readPanelAnchor(panelRef.current) ?? readPanelAnchor(null);
+            const next = computePanelPlacement({
+              anchor,
+              viewportWidth: window.innerWidth,
+              viewportHeight: window.innerHeight,
+            });
+            setPlacement((prev) => {
+              if (prev !== null && prev.placement === next.placement && prev.left === next.left && prev.width === next.width
+                && prev.top === next.top && prev.bottom === next.bottom && prev.maxHeight === next.maxHeight) return prev;
+              return next;
+            });
+          };
+          recompute();
+          const onAny = () => recompute();
+          window.addEventListener('resize', onAny);
+          // Transcript scrolls happen inside scroll containers, not on window.
+          document.addEventListener('scroll', onAny, true);
+          let ro = null;
+          if (typeof ResizeObserver === 'function') {
+            ro = new ResizeObserver(onAny);
+            const overlay = document.querySelector('[data-composer-overlay]');
+            if (overlay) ro.observe(overlay);
+            const seat = document.querySelector('[data-composer-seat]');
+            if (seat) ro.observe(seat);
+            if (panelRef.current) ro.observe(panelRef.current);
+          }
+          return () => {
+            window.removeEventListener('resize', onAny);
+            document.removeEventListener('scroll', onAny, true);
+            if (ro !== null) ro.disconnect();
+          };
+        }, [open, portalEnabled]);
+
         const fixed = modelState.model;
         const catalog = modelState.catalog;
         const fixedLabel = fixed === null ? '' : fixedModelLabel(fixed, catalog);
@@ -2708,11 +2889,22 @@ window.__ModuleLoader__.load({
           return h(React.Fragment, null, chunks);
         };
 
-        return h(React.Fragment, null,
-          h('style', null, CSS),
-          h('div', {
+        const useFixed = portalEnabled && placement !== null;
+        const panelStyle = useFixed
+          ? {
+            left: `${placement.left}px`,
+            top: placement.top !== null && placement.top !== undefined ? `${placement.top}px` : 'auto',
+            bottom: placement.bottom !== null && placement.bottom !== undefined ? `${placement.bottom}px` : 'auto',
+            width: `${placement.width}px`,
+            maxHeight: `${placement.maxHeight}px`,
+          }
+          : undefined;
+        const panel = h('div', {
             className: 'dpc-panel',
             ref: panelRef,
+            'data-dpc-placement': useFixed ? 'fixed' : 'anchored',
+            'data-dpc-side': useFixed ? placement.placement : 'above',
+            style: panelStyle,
             role: 'dialog',
             'aria-modal': 'true',
             'aria-label': t('panel.title'),
@@ -2802,14 +2994,16 @@ window.__ModuleLoader__.load({
                 );
               }),
             ),
-            renderNotice(),
-            h('div', { id: 'dpc-tabpanel', role: 'tabpanel', className: 'dpc-panelbody', 'aria-labelledby': selectedId ? `dpc-tab-${selectedId}` : undefined, 'aria-busy': snap.busy === true || snap.phase === 'running' ? 'true' : undefined },
-              selected !== undefined && selected.pending !== true && typeof selected.description === 'string' && selected.description !== ''
-                ? h('p', { className: 'dpc-desc' }, selected.description)
-                : null,
-              renderBody(),
+            h('div', { className: 'dpc-panelscroll' },
+              renderNotice(),
+              h('div', { id: 'dpc-tabpanel', role: 'tabpanel', className: 'dpc-panelbody', 'aria-labelledby': selectedId ? `dpc-tab-${selectedId}` : undefined, 'aria-busy': snap.busy === true || snap.phase === 'running' ? 'true' : undefined },
+                selected !== undefined && selected.pending !== true && typeof selected.description === 'string' && selected.description !== ''
+                  ? h('p', { className: 'dpc-desc' }, selected.description)
+                  : null,
+                renderBody(),
+              ),
             ),
-            h('div', { className: 'dpc-foot' },
+            h('div', { className: 'dpc-foot dpc-actions' },
               canReplace && adoptedNow
                 ? h('button', { type: 'button', className: 'dpc-secondary', onClick: undo }, t('apply.undo'))
                 : null,
@@ -2844,8 +3038,11 @@ window.__ModuleLoader__.load({
               : null,
             h('p', { className: 'dpc-status' }, draftChanged ? t('panel.stale-tip') : t('panel.tip')),
             h('p', { className: 'dpc-status', 'aria-label': t('shortcuts.aria') }, t('panel.shortcuts', { mod })),
-          ),
-        );
+          );
+        const content = useFixed
+          ? createPortal(h(React.Fragment, null, h('style', null, CSS), panel), document.body)
+          : h(React.Fragment, null, h('style', null, CSS), panel);
+        return content;
       };
     }
 
@@ -2861,7 +3058,7 @@ window.__ModuleLoader__.load({
       // Test-only surface (enabled by test/client.test.mjs before the factory
       // runs); the module loader ignores extra keys on the registration.
       ...(typeof window !== 'undefined' && window.__DPC_TEST__ === true
-        ? { __test__: { store, recordFor, startRun, retryCandidate, closeRun, cancelRun, reopenRun, finishOnSend, createSubmitWatch, pruneSessions, pruneRestingRuns, toastOf, toastEntryOf, runToastAction, undoClose, showToast, clearToast, writeDraft, diffSummary, modifierLabel, DICT, MAX_RESTING_RUNS } }
+        ? { __test__: { store, recordFor, startRun, retryCandidate, closeRun, cancelRun, reopenRun, finishOnSend, createSubmitWatch, pruneSessions, pruneRestingRuns, toastOf, toastEntryOf, runToastAction, undoClose, showToast, clearToast, writeDraft, diffSummary, modifierLabel, DICT, MAX_RESTING_RUNS, computePanelPlacement, createPortal } }
         : {}),
       inject: ['slots', 'locale'],
       apply(ctx) {
