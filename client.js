@@ -1670,6 +1670,12 @@ window.__ModuleLoader__.load({
     function OptimizerModelMenu(props) {
       const { t, menuId, labelId, model, catalog, status, currentModel, onPick, onClose } = props;
       const menuRef = React.useRef(null);
+      // Expose the DOM node to the owning widget (never read another
+      // component's ref): containment checks must look at a real node.
+      const setMenuNode = (node) => {
+        menuRef.current = node;
+        if (typeof props.menuRef === 'function') props.menuRef(node);
+      };
       const firstRef = React.useRef(null);
       React.useEffect(() => { firstRef.current?.focus?.(); }, []);
       const groups = catalog !== null && Array.isArray(catalog.groups) ? catalog.groups : [];
@@ -1741,7 +1747,7 @@ window.__ModuleLoader__.load({
       const followChecked = model === null;
       const anchor = props.anchor === 'panel' ? 'panel' : 'right';
       return h('div', {
-        className: 'dpc-modelmenu', 'data-anchor': anchor, id: menuId, role: 'menu', 'aria-label': labelId ? undefined : t('model.menu-aria'), 'aria-labelledby': labelId, ref: menuRef,
+        className: 'dpc-modelmenu', 'data-anchor': anchor, id: menuId, role: 'menu', 'aria-label': labelId ? undefined : t('model.menu-aria'), 'aria-labelledby': labelId, ref: setMenuNode,
         tabIndex: -1, onKeyDown, onMouseDown: (event) => event.stopPropagation(), onClick: (event) => event.stopPropagation(),
       },
         h('div', { className: 'dpc-modelmenu-head' }, t('model.menu-title')),
@@ -1804,6 +1810,7 @@ window.__ModuleLoader__.load({
         const toast = useToast(sessionId);
         const modelState = useModelConfig();
         const [menuOpen, setMenuOpen] = React.useState(false);
+        // DOM nodes of the open menu and of the arrow button, for outside-press detection.
         const menuRef = React.useRef(null);
         const arrowRef = React.useRef(null);
 
@@ -1819,6 +1826,10 @@ window.__ModuleLoader__.load({
             const menu = menuRef.current;
             const arrow = arrowRef.current;
             const target = event.target;
+            // menuRef/arrowRef hold DOM nodes (callback refs). Comparing the
+            // ref OBJECTS with .contains(target) always answers false, which
+            // is why picking from the toolbar menu used to close it on
+            // mousedown before the click could select anything.
             if (menu !== null && typeof menu.contains === 'function' && menu.contains(target)) return;
             if (arrow !== null && typeof arrow.contains === 'function' && arrow.contains(target)) return;
             setMenuOpen(false);
@@ -1925,7 +1936,7 @@ window.__ModuleLoader__.load({
               h('span', null, label),
             ),
             h('button', {
-              type: 'button', className: 'dpc-btn-arrow', ref: arrowRef,
+              type: 'button', className: 'dpc-btn-arrow', ref: (node) => { arrowRef.current = node; },
               'aria-haspopup': 'menu', 'aria-expanded': menuOpen ? 'true' : 'false',
               'aria-controls': menuOpen ? menuId : undefined,
               'aria-label': t('model.menu-aria'), title: `${arrowTitle} — ${t('model.menu-aria')}`,
@@ -1937,6 +1948,7 @@ window.__ModuleLoader__.load({
               ? h(OptimizerModelMenu, {
                 t, menuId, labelId: undefined, model: modelState.model, catalog, status: modelState.catalogStatus,
                 currentModel: currentLabel, onPick: switchModel, onClose: closeMenu, anchor: 'right',
+                menuRef: (node) => { menuRef.current = node; },
               })
               : null,
           ),

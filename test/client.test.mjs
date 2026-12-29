@@ -2404,6 +2404,74 @@ test('optimizer model: the toolbar arrow opens a provider-grouped menu with "fol
   assert.equal(client.pending.filter((e) => e.url === '/plugin/prompt-choices/optimize').length, 0, 'opening the menu starts no optimization');
 });
 
+test('optimizer model: a real press sequence (mousedown then click) inside the toolbar menu selects a model instead of closing the menu', async () => {
+  const client = loadClient();
+  const script = scriptModelConfig(client);
+  // A tiny DOM stand-in: the outside-press listener lives on `document`
+  // (capture mousedown) and the menu/arrow nodes are stored via callback refs.
+  const pressHandlers = [];
+  client.sandbox.document = {
+    addEventListener: (type, fn, capture) => { if (type === 'mousedown' && capture === true) pressHandlers.push(fn); },
+    removeEventListener: (type, fn) => { const at = pressHandlers.indexOf(fn); if (at >= 0) pressHandlers.splice(at, 1); },
+  };
+  const world = optimizerWorld();
+  const projection = () => ({ next: { provider: 'deepseek-official', model: 'deepseek-flash' } });
+  const h = createEntryHarness(client, 'conversation.input.right', 'A', world, projection);
+  h.render();
+  await settleAll(client);
+  let tree = h.render();
+  // Give the arrow button a DOM node through its (callback) ref prop.
+  const arrowEl = h.byClass(tree, 'dpc-btn-arrow');
+  const arrowNode = { nodeName: 'BUTTON', contains: (target) => target === arrowNode || target?.owner === arrowNode };
+  arrowEl.props.ref(arrowNode);
+  arrowEl.props.onClick();
+  tree = h.render();
+  const menuEl = h.flat(tree).find((n) => n.props?.role === 'menu');
+  assert.ok(menuEl, 'toolbar menu opened');
+  const menuNode = { nodeName: 'DIV', contains: (target) => target?.owner === menuNode };
+  menuEl.props.ref(menuNode);
+  assert.equal(pressHandlers.length, 1, 'document capture mousedown listener registered while menu is open');
+  const proItem = h.flat(tree).find((n) => n.props?.role === 'menuitemradio' && h.textOf(n).includes('DeepSeek-V4-Pro'));
+  assert.ok(proItem, 'catalog model item rendered');
+  // Real browsers fire mousedown before click. A press on a menu item must be
+  // recognised as INSIDE the menu (previously the ref object was compared with
+  // .contains, so it never matched and the menu closed on mousedown).
+  const itemTarget = { nodeName: 'BUTTON', owner: menuNode };
+  pressHandlers[0]({ target: itemTarget });
+  tree = h.render();
+  assert.ok(h.flat(tree).some((n) => n.props?.role === 'menu'), 'menu stays open after mousedown inside it');
+  // Then the click lands and selects the model.
+  const proAgain = h.flat(tree).find((n) => n.props?.role === 'menuitemradio' && h.textOf(n).includes('DeepSeek-V4-Pro'));
+  proAgain.props.onClick();
+  await settleAll(client);
+  assert.equal(script.puts.length, 1, 'PUT sent from the toolbar menu item');
+  assert.deepEqual(script.puts[0].model, { provider: 'cpa', model: 'deepseek-v4-pro' });
+  tree = h.render();
+  assert.equal(h.flat(tree).some((n) => n.props?.role === 'menu'), false, 'menu closed after picking');
+  assert.ok(h.byClass(tree, 'dpc-btn-arrow').props.title.includes('DeepSeek-V4-Pro'), 'arrow title reflects the picked fixed model');
+  // A press outside the menu and the arrow still closes it.
+  const reopenArrow = h.byClass(tree, 'dpc-btn-arrow');
+  reopenArrow.props.ref(arrowNode);
+  reopenArrow.props.onClick();
+  tree = h.render();
+  const menuEl2 = h.flat(tree).find((n) => n.props?.role === 'menu');
+  assert.ok(menuEl2, 'menu reopened');
+  menuEl2.props.ref(menuNode);
+  assert.equal(pressHandlers.length, 1);
+  pressHandlers[0]({ target: { nodeName: 'DIV', owner: null } });
+  tree = h.render();
+  assert.equal(h.flat(tree).some((n) => n.props?.role === 'menu'), false, 'outside mousedown closes the menu');
+  // A press on the arrow itself is left to the arrow click handler (toggle), not treated as outside.
+  const arrow3 = h.byClass(tree, 'dpc-btn-arrow');
+  arrow3.props.ref(arrowNode);
+  arrow3.props.onClick();
+  tree = h.render();
+  h.flat(tree).find((n) => n.props?.role === 'menu').props.ref(menuNode);
+  pressHandlers[0]({ target: { nodeName: 'SPAN', owner: arrowNode } });
+  tree = h.render();
+  assert.ok(h.flat(tree).some((n) => n.props?.role === 'menu'), 'arrow press does not double-close the menu before its click toggles it');
+});
+
 test('optimizer model: picking a catalog model saves it, later runs use the fixed route, and the DSH session model is untouched', async () => {
   const client = loadClient();
   const script = scriptModelConfig(client);
