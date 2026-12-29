@@ -29,7 +29,7 @@
 
 ## 环境要求
 
-- DeepSeek Harness `0.3.0-rc.5` 及以上（`0.3.x` 与 `0.4.x` 两个系列；`package.json` 的 `engines.dsh` 为 `^0.3.0-rc.5 || ^0.4.0-rc.1`）。DSH 用 SemVer 范围校验 `engines.dsh`（预发布版本也参与匹配）：`^0.3.0-rc.5` 只覆盖 `<0.4.0` 的 `0.3.x`（含 `0.3.0-rc.5`、`0.3.0`、`0.3.x`），所以升级到 `0.4.0-rc.1` 后插件会被 DSH 以 `incompatible-version` 拒绝；把范围写成 `^0.3.0-rc.5 || ^0.4.0-rc.1` 后，两个系列都能匹配，`0.5.0` 起仍会被挡下，需要届时再核对并放宽。
+- DeepSeek Harness `0.3.0-rc.5` 及以上（`package.json` 的 `engines.dsh` 为 `>=0.3.0-rc.5`，只限制最低版本、不设上限）。DSH 用 SemVer 范围校验 `engines.dsh`（预发布版本也参与匹配）：`>=0.3.0-rc.5` 接受 `0.3.0-rc.5`、`0.3.0`、`0.4.0-rc.1`、`0.4.x`、`0.5.0`、`1.0.0` 等所有不低于最低版本的 DSH，只拒更早的版本（如 `0.3.0-rc.4`）。旧的 `^0.3.0-rc.5` 只覆盖 `<0.4.0` 的 `0.3.x`，所以升级到 `0.4.0-rc.1` 后会被 DSH 以 `incompatible-version` 拒绝；写成开放范围后，后续 DSH 升级不再因声明区间被拒（但若 DSH 改了接口，仍需适配代码）。
 - 无需构建、无第三方运行时依赖；需要 pnpm 的安装方式要求 pnpm 在 PATH 中。
 - Node.js `>= 22`（仅开发/测试运行需要）。
 
@@ -138,7 +138,7 @@ dsh-prompt-choices/
 - **真实 DSH 实例 E2E（较早版本，22 项断言全部通过，0 控制台错误）**：在隔离的 web profile 中用真实 headless Chrome 走完整流程——空草稿提示、输入、优化、三候选切换、箭头键切换、纯文本视图、写回、撤销恢复精确原文、手改后不能再撤销、关闭面板、生成中改草稿的过期保护、取消后迟到响应不生效、Esc 关闭。**模型上游使用了仅限测试的本地 OpenAI 兼容 mock 网关**并经 DSH 真实 `llm-pi-ai` 适配器调用（真实流式，三次调用分别带三个系统契约）；截图见 `docs/screenshots/`，断言结果见 `docs/E2E-RESULT.json`。该轮 E2E 早于后来的渐进呈现、单版本重试、提醒新文案、并排对比、撤销收起等界面改动，**最新界面尚未在真实 DSH 桌面窗口里复跑 E2E**。
 
 - **真实 DSH 桌面实例加载**：已确认插件加载，客户端槽位 `conversation.input.right#prompt-choices` 与 `conversation.input.overlay#prompt-choices-panel` 均为 active；路由 `/plugin/prompt-choices/optimize` 未认证返回 401（DSH 默认“required”校验生效）。优化模型新增的 `/plugin/prompt-choices/model-config` 路由与真实 `configEditor.edit()` 的写入尚未在本机运行中的 DSH 里实际触发过（本轮通过真实 HTTP 形态的 Node 测试与假 `configEditor` 验证）。
-- **DSH `0.4.0-rc.1` 升级兼容性核对（`2026-12-29`）**：本机 DSH 从 `0.3.0-rc.5` 升到 `0.4.0-rc.1` 后，放宽 `engines.dsh` 为 `^0.3.0-rc.5 || ^0.4.0-rc.1`；通过运行中的 `plugin_manager` 确认插件 bundle 不再报 `incompatible-version`、插件行 `prompt-choices` 为 `active`，`/plugin/prompt-choices/model-config` 与 `/plugin/prompt-choices/optimize` 重新注册（未认证请求返回 401）；通过运行中的客户端槽位检查确认 `conversation.input.right` 的 `prompt-choices` 与 `conversation.input.overlay` 的 `prompt-choices-panel` 均为 `active`。静态核对了 DSH 0.4.0 的升级指南与 `ctx.llm.stream`、`modelController.catalog()`、`agents`、`configEditor.edit()`、`webServer.register()`、`ctx.slots`、`ctx.locale`、`useInput`/`useProjection`/`useSessions`/`useSession` 等接口，未发现需要改代码的破坏性变更。**尚未在 0.4.0-rc.1 下用真实浏览器点一次「优化」走完整流程**（该轮升级后只做了运行态注册与接口核对，完整界面行为仍待桌面端手工确认）。
+- **DSH `0.4.0-rc.1` 升级兼容性与开放版本范围核对（`2026-12-29`）**：本机 DSH 从 `0.3.0-rc.5` 升到 `0.4.0-rc.1` 后，`engines.dsh` 先由 `^0.3.0-rc.5` 放宽为 `^0.3.0-rc.5 || ^0.4.0-rc.1` 以兼容 `0.4.0-rc.1`，随后按用户要求改为只限制最低版本的开放范围 `>=0.3.0-rc.5`。按 DSH 的校验规则（`semver.satisfies(runtimeVersion, range, { includePrerelease: true })`）核对：运行中的 `0.4.0-rc.1` 匹配；`0.3.0-rc.4` 不匹配；`0.3.0-rc.5`、`0.3.0`、`0.4.x`、`0.5.0`、`1.0.0` 均匹配。通过运行中的 `plugin_manager` 确认插件 bundle 不再报 `incompatible-version`（列表条目无 `error`）、插件行 `prompt-choices` 为 `active`，`/plugin/prompt-choices/model-config` 与 `/plugin/prompt-choices/optimize` 重新注册（未认证请求返回 401）；通过运行中的客户端槽位检查确认 `conversation.input.right` 的 `prompt-choices` 与 `conversation.input.overlay` 的 `prompt-choices-panel` 均为 `active`。静态核对了 DSH 0.4.0 的升级指南与 `ctx.llm.stream`、`modelController.catalog()`、`agents`、`configEditor.edit()`、`webServer.register()`、`ctx.slots`、`ctx.locale`、`useInput`/`useProjection`/`useSessions`/`useSession` 等接口，未发现需要改代码的破坏性变更。**尚未在 0.4.0-rc.1 下用真实浏览器点一次「优化」走完整流程**（该轮升级后只做了运行态注册、兼容性校验与接口核对，完整界面行为仍待桌面端手工确认）。
 
 - **尚未验证 / 待你确认**：
   - **真实模型在线端到端**：尚未在 DSH 里用真实模型提供商点一次「优化」；所有代码链路由 DSH 真实适配器 + 本地 mock 网关/模拟响应证明。
@@ -156,7 +156,7 @@ dsh-prompt-choices/
 - 快捷键：`Alt/Option+↑/↓` 在输入框内也生效；`C` 与 `Enter` 在输入框内不拦截（分别是正常打字与发送），需点一下面板或让焦点离开输入框后才作为快捷键；输入法组词期间不响应 `Alt+↑/↓`。
 - 优化模型：固定模型是 **profile 级**设置（当前 profile 全部会话共用），不是每个会话单独设置；只列出适配器声明、出现在 DSH 可用模型目录里的模型；切换只影响之后新开的优化（含「重新生成」），不会回溯改变进行中/已完成的一轮；若固定模型之后从目录消失会明确报错而不会悄悄退回会话模型。
 - 平台：macOS 已实机验证；Windows / Linux 仅按代码设计支持，未在真实机器上验证。
-- 项目处于早期版本（0.1.0），接口与槽位按 DSH `0.3.0-rc.5` 与 `0.4.0-rc.1` 两个运行版本核对；`engines.dsh` 是范围而非锁定单版本（当前为 `^0.3.0-rc.5 || ^0.4.0-rc.1`），但 DSH 的插件兼容性检查基于声明范围，未来大版本（`0.5.0` 起）升级时仍可能需要适配后再放宽。
+- 项目处于早期版本（0.1.0），接口与槽位按 DSH `0.3.0-rc.5` 与 `0.4.0-rc.1` 两个运行版本核对；`engines.dsh` 是只限制最低版本的开放范围（当前为 `>=0.3.0-rc.5`，不设上限），后续 DSH 升级不会因声明区间被拒；但若 DSH 大版本改动了插件用到的接口，仍可能需要适配代码。
 
 ## 许可
 
@@ -166,7 +166,7 @@ dsh-prompt-choices/
 
 ### 2026-12-29
 
-- **兼容 DSH 0.4.x**——DSH 升级到 `0.4.0-rc.1` 后，插件因 `engines.dsh` 原为 `^0.3.0-rc.5`（按 SemVer 只覆盖 `0.3.x`）被报 `incompatible-version` 而禁用。对照 DSH 0.4.0 的升级指南逐项核对插件用到的接口（`ctx.llm.stream`、`modelController.catalog()`、`agents`、`configEditor.edit()`、`webServer.register()`、客户端槽位 `conversation.input.right` / `conversation.input.overlay` 及 `ctx.slots`、`ctx.locale` 等）后，将 `engines.dsh` 放宽为 `^0.3.0-rc.5 || ^0.4.0-rc.1`（保留 0.3 支持；不申请版本豁免）。在本机 DSH `0.4.0-rc.1` 上已确认插件 bundle 被接受、Host 路由 `model-config` / `optimize` 重新注册（未认证 401）、两个客户端槽位注册为 active。
+- **兼容 DSH 0.4.x / 开放版本范围**——DSH 升级到 `0.4.0-rc.1` 后，插件因 `engines.dsh` 原为 `^0.3.0-rc.5`（按 SemVer 只覆盖 `0.3.x`）被报 `incompatible-version` 而禁用。对照 DSH 0.4.0 的升级指南逐项核对插件用到的接口（`ctx.llm.stream`、`modelController.catalog()`、`agents`、`configEditor.edit()`、`webServer.register()`、客户端槽位 `conversation.input.right` / `conversation.input.overlay` 及 `ctx.slots`、`ctx.locale` 等）后，先将 `engines.dsh` 放宽为 `^0.3.0-rc.5 || ^0.4.0-rc.1`（保留 0.3 支持；不申请版本豁免），再按用户要求改为只限制最低版本的开放范围 `>=0.3.0-rc.5`，让后续 DSH 升级不再因声明区间被拒。在本机 DSH `0.4.0-rc.1` 上已确认插件 bundle 被接受、Host 路由 `model-config` / `optimize` 重新注册（未认证 401）、两个客户端槽位注册为 active。
 - **修复：工具栏箭头菜单点选优化模型不生效**（`c82ea2c`）——在「✦ 优化」旁的 `▾` 菜单里点选模型时，菜单此前会在按下（`mousedown`）阶段被外部点击监听误判为「点在外面」而提前收起，随后的 `click` 无从触发；面板标题区的选择器不受影响。现在菜单与箭头通过回调 ref 提供真实 DOM 节点做包含判断：按下菜单项不再收起，点选即保存、提示并更新箭头标题；点菜单外部或再点箭头仍会收起，`Esc` 只关菜单。工具栏与面板共用同一个 `OptimizerModelMenu`，行为一致。仅客户端改动，刷新 DSH 页面即可生效（宿主代码无变化）。
 - **优化模型可切换（profile 级）**（`cfc6c64`；工具栏箭头菜单的修复见上条 `c82ea2c`）——默认跟随当前会话；可在工具栏箭头或面板标题区「优化模型」菜单里，从 DSH「可用模型」目录（按 provider 分组）中固定另一个模型，菜单置顶「跟随当前会话（解析到的模型名）」。选择经 Host 的 `configEditor.edit()` 保存到当前 profile 的 `cordis.patch.yml`（`optimizerModel`，`null` 即跟随），对当前 profile 全部会话生效，不改 DSH 会话自己的模型，也不需要另配凭据；可用目录来自 `modelController.catalog()`（未挂载时回退 `ctx.llm` 注册表）。固定模型不可用时请求在消耗调用前报 `optimizer-model-unavailable`，菜单中该项仍显示为已选并标「不可用」，不会静默回退；切换只影响之后新开的优化与「重新生成」，进行中/已完成的一轮和单版本重试沿用发起时的路由。详见上文「优化模型设置（profile 级）」。
 - **界面与交互更新**（`42fcf89`）——渐进流式呈现（先完成的版本先显示、可先采用；流中断保留已到结果）、单版本重试、按段落行对齐的并排对比对照表、语义差异徽标、白话化可展开的提醒、可撤销的收起 toast（「撤销收起」）、重新打开已发送结果时的 handoff 提示、`Alt/Option+↑/↓` 在输入框内即可切换版本（Plan A 快捷键）、toast 快照引用稳定（修复通知后按钮消失）等。
