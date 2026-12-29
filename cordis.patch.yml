@@ -6,3 +6,6 @@
       name: dsh-prompt-choices
       config:
         maxTokens: 4096
+        # Optimizer model: null = follow the DSH session's current model;
+        # or { provider: <id>, model: <id> } to pin the optimizer to one model.
+        optimizerModel: null

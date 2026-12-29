@@ -23,6 +23,32 @@ const DEFAULT_TIMEOUT_MS = 90_000;
 /** Output token cap for one candidate rewrite. */
 const DEFAULT_MAX_TOKENS = 4096;
 
+/** Second authenticated route: read/save the profile-level optimizer-model setting. */
+export const MODEL_CONFIG_PATH = '/plugin/prompt-choices/model-config';
+/** Request body ceiling for the tiny model-config route. */
+const MAX_CONFIG_BODY_BYTES = 8 * 1024;
+
+/**
+ * Accept only a complete provider/model pair as a fixed optimizer model;
+ * everything else (including null/absence) means "follow the session".
+ * @param {unknown} value
+ * @returns {{provider: string, model: string} | null}
+ */
+export function normalizeFixedModel(value) {
+  if (value === null || typeof value !== 'object') return null;
+  if (typeof value.provider !== 'string' || value.provider === '') return null;
+  if (typeof value.model !== 'string' || value.model === '') return null;
+  return { provider: value.provider, model: value.model };
+}
+
+/** Read a plain value or a Schemastery volatile reference. */
+function readConfigValue(value) {
+  if (value !== null && typeof value === 'object' && typeof value.get === 'function') {
+    try { return value.get(); } catch { return undefined; }
+  }
+  return value;
+}
+
 function sendJson(res, status, payload) {
   if (res.writableEnded || res.headersSent) return;
   const body = JSON.stringify(payload);
@@ -271,6 +297,154 @@ export async function readRecentTurns(ctx, sessionId, draft) {
 }
 
 /**
+ * The profile-level fixed optimizer model currently in effect, or null when
+ * the optimizer should follow the session's model. Reads injected options
+ * first (tests / apply closures) and the plain `optimizerModel` config field.
+ * @param {{getOptimizerModel?: () => unknown, optimizerModel?: unknown}} [options]
+ * @returns {{provider: string, model: string} | null}
+ */
+export function configuredOptimizerModel(options) {
+  if (options === null || typeof options !== 'object') return null;
+  const raw = typeof options.getOptimizerModel === 'function' ? options.getOptimizerModel() : options.optimizerModel;
+  return normalizeFixedModel(readConfigValue(raw));
+}
+
+/**
+ * Make sure a fixed optimizer model can actually be called before spending a
+ * request on it. A model that DSH's own catalog no longer lists (provider gone,
+ * account signed out, model removed) is reported with its own code instead of
+ * a generic model failure. Catalog lookup failures are not fatal here: the
+ * real model call surfaces the authoritative provider error.
+ * @param {any} ctx host context
+ * @param {{provider: string, model: string}} fixed
+ */
+export async function assertFixedModelAvailable(ctx, fixed) {
+  const llm = ctx.get('llm');
+  const label = `${fixed.provider}/${fixed.model}`;
+  try {
+    if (typeof llm?.listProviders === 'function') {
+      const providers = llm.listProviders();
+      if (Array.isArray(providers) && providers.length > 0
+        && !providers.some((provider) => provider !== null && typeof provider === 'object' && provider.id === fixed.provider)) {
+        throw new EngineError('optimizer-model-unavailable', `The configured optimizer model "${label}" is not available in DSH.`, 503);
+      }
+    }
+    // An adapter that advertises a non-empty catalog but omits this model is
+    // authoritative enough to stop early. An empty catalog is only advisory
+    // (core routing can still accept unlisted ids), so the real call decides.
+    if (typeof llm?.listModels === 'function') {
+      const models = await llm.listModels(fixed.provider);
+      if (Array.isArray(models) && models.length > 0
+        && !models.some((model) => model !== null && typeof model === 'object' && model.id === fixed.model)) {
+        throw new EngineError('optimizer-model-unavailable', `The configured optimizer model "${label}" is not in the available model catalog.`, 503);
+      }
+    } else if (typeof llm?.isModelInCatalog === 'function') {
+      const listed = await llm.isModelInCatalog(fixed.provider, fixed.model);
+      if (listed === false) {
+        throw new EngineError('optimizer-model-unavailable', `The configured optimizer model "${label}" is not in the available model catalog.`, 503);
+      }
+    }
+  } catch (error) {
+    if (error instanceof EngineError) throw error;
+    // A transient catalog failure must not block a route that may still work.
+  }
+}
+
+/**
+ * Describe the available-model catalog for the optimizer-model picker. Uses
+ * DSH's own `modelController.catalog()` (the same provider-grouped list the
+ * composer model menu reads), and falls back to the LLM registry when that
+ * service is not mounted.
+ * @param {any} ctx host context
+ * @returns {Promise<object | undefined>}
+ */
+export async function readModelCatalog(ctx) {
+  try {
+    const controller = ctx.get?.('modelController');
+    if (controller !== null && controller !== undefined && typeof controller.catalog === 'function') {
+      const catalog = await controller.catalog();
+      if (catalog !== null && typeof catalog === 'object' && Array.isArray(catalog.groups)) return catalog;
+    }
+  } catch { /* fall through to the registry */ }
+  try {
+    const llm = ctx.get?.('llm');
+    if (llm === undefined || typeof llm.listProviders !== 'function') return undefined;
+    const providers = llm.listProviders();
+    if (!Array.isArray(providers)) return undefined;
+    const groups = [];
+    const failures = [];
+    for (const provider of providers) {
+      if (provider === null || typeof provider !== 'object' || typeof provider.id !== 'string') continue;
+      try {
+        const models = typeof llm.listModels === 'function' ? await llm.listModels(provider.id) : [];
+        const entries = (Array.isArray(models) ? models : [])
+          .filter((model) => model !== null && typeof model === 'object' && typeof model.id === 'string' && model.id !== '')
+          .map((model) => ({ id: model.id, name: typeof model.name === 'string' && model.name !== '' ? model.name : model.id }));
+        if (entries.length > 0) groups.push({ id: provider.id, name: typeof provider.name === 'string' && provider.name !== '' ? provider.name : provider.id, models: entries });
+      } catch (error) {
+        failures.push({ id: provider.id, name: typeof provider.name === 'string' ? provider.name : provider.id, message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { default: undefined, routableProviders: groups.map((group) => group.id), groups, failures };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Answer the optimizer-model configuration route: GET returns the saved
+ * setting plus DSH's available-model catalog; PUT persists a new choice in
+ * this profile's plugin config through DSH's own config editor.
+ * @param {any} ctx host context
+ * @param {import('node:http').IncomingMessage} req
+ * @param {import('node:http').ServerResponse} res
+ * @param {{getOptimizerModel?: () => unknown, saveOptimizerModel?: (next: object|null) => Promise<void>}} [options]
+ */
+export async function handleModelConfigRequest(ctx, req, res, options = {}) {
+  if (req.method !== 'GET' && req.method !== 'PUT') {
+    try { res.writeHead(405, { allow: 'GET, PUT' }).end(); } catch { /* gone */ }
+    return;
+  }
+  try {
+    if (req.method === 'GET') {
+      const model = configuredOptimizerModel(options);
+      const catalog = await readModelCatalog(ctx);
+      sendJson(res, 200, { ok: true, model, ...(catalog !== undefined ? { catalog } : {}) });
+      return;
+    }
+    const raw = await readBody(req, MAX_CONFIG_BODY_BYTES);
+    let body;
+    try { body = JSON.parse(raw); } catch { throw new EngineError('invalid-json', 'The request body is not valid JSON.', 400); }
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new EngineError('invalid-body', 'The request body must be a JSON object.', 400);
+    }
+    let next = null;
+    if (body.model !== null && body.model !== undefined) {
+      next = normalizeFixedModel(body.model);
+      if (next === null) throw new EngineError('invalid-model', 'The optimizer model must name a provider and a model.', 400);
+      const catalog = await readModelCatalog(ctx);
+      if (catalog !== undefined && Array.isArray(catalog.groups)) {
+        const listed = catalog.groups.some((group) => group && Array.isArray(group.models)
+          && group.id === next.provider && group.models.some((model) => model && model.id === next.model));
+        if (!listed) throw new EngineError('optimizer-model-unavailable', `The model "${next.provider}/${next.model}" is not in the available model catalog.`, 409);
+      }
+    }
+    if (typeof options.saveOptimizerModel !== 'function') {
+      throw Object.assign(new Error('This DSH profile exposes no configuration editor.'), { code: 'model-config-no-editor', status: 409 });
+    }
+    await options.saveOptimizerModel(next);
+    sendJson(res, 200, { ok: true, model: next });
+  } catch (error) {
+    const mapped = error instanceof EngineError
+      ? { status: error.status || 500, error: { code: error.code, message: error.message } }
+      : typeof error?.code === 'string' && error.code === 'model-config-no-editor'
+        ? { status: 409, error: { code: error.code, message: error.message || 'Configuration cannot be saved in this profile.' } }
+        : { status: 500, error: { code: 'model-config-failed', message: error instanceof Error ? error.message : 'The optimizer model setting could not be saved.' } };
+    sendJson(res, mapped.status, { ok: false, error: mapped.error });
+  }
+}
+
+/**
  * Answer one browser request end to end.
  * @param {any} ctx host context carrying `llm`
  * @param {import('node:http').IncomingMessage} req
@@ -301,8 +475,28 @@ export async function handleRequest(ctx, req, res, options = {}) {
     // The browser names the session it is showing (if any); the host resolves
     // the actual route from DSH's own live agent / configured default, never
     // from client-supplied credentials or endpoints.
-    const model = resolveModel(ctx, body, typeof body.sessionId === 'string' ? body.sessionId : undefined)
-      ?? request.model;
+    // Optimizer model: an explicit per-run pin (sent by the client for the
+    // whole lifetime of a run, including single retries) wins; otherwise a
+    // fixed model saved in this profile's plugin config applies; otherwise
+    // follow the DSH session's current model exactly as before.
+    const configured = configuredOptimizerModel(options);
+    const pinned = normalizeFixedModel(body.optimizerModel);
+    const fixed = pinned ?? configured;
+    let model;
+    if (fixed !== null) {
+      // Early availability check applies to the model saved in this profile's
+      // config (also when the run pins the same route). A run that pins a
+      // different route (e.g. a single retry of a run started before the
+      // setting changed) keeps whatever route it began with; the provider call
+      // itself reports any real failure.
+      if (configured !== null && fixed.provider === configured.provider && fixed.model === configured.model) {
+        await assertFixedModelAvailable(ctx, fixed);
+      }
+      model = { provider: fixed.provider, model: fixed.model };
+    } else {
+      model = resolveModel(ctx, body, typeof body.sessionId === 'string' ? body.sessionId : undefined)
+        ?? request.model;
+    }
     if (model === undefined) throw new EngineError('model-unavailable', 'No model route is selected for this session. Choose one in DSH first.', 503);
     // Optional read-only context: the last few human/assistant text turns of
     // the displayed session, so a draft like "continue above" or "把刚才那个改成…"
@@ -369,12 +563,31 @@ export const inject = ['webServer'];
 /**
  * DSH host plugin entry.
  * @param {any} ctx
- * @param {{maxTokens?: number, timeoutMs?: number}} [config]
+ * @param {{maxTokens?: number, timeoutMs?: number, optimizerModel?: {provider: string, model: string} | null}} [config]
  */
 export function apply(ctx, config = {}) {
   const options = {
     maxTokens: Number.isFinite(config.maxTokens) && config.maxTokens > 0 ? Math.floor(config.maxTokens) : DEFAULT_MAX_TOKENS,
     timeoutMs: Number.isFinite(config.timeoutMs) && config.timeoutMs > 0 ? Math.floor(config.timeoutMs) : DEFAULT_TIMEOUT_MS,
+    // Profile-level optimizer model: null/absent follows the DSH session's
+    // current model; a {provider, model} pair pins the optimizer to it.
+    getOptimizerModel: () => readConfigValue(config.optimizerModel),
+    /** Persist a new choice in the active profile's plugin config. */
+    saveOptimizerModel: async (next) => {
+      const entry = ctx.fiber?.entry;
+      const editor = ctx.get?.('configEditor');
+      if (entry === undefined || entry === null || editor === undefined || editor === null || typeof editor.edit !== 'function') {
+        throw Object.assign(new Error('This DSH profile exposes no configuration editor.'), { code: 'model-config-no-editor' });
+      }
+      try {
+        await editor.edit(entry, (current) => ({
+          ...(current !== null && typeof current === 'object' ? current : {}),
+          optimizerModel: next === null ? null : { provider: next.provider, model: next.model },
+        }));
+      } catch (error) {
+        throw Object.assign(new Error(error instanceof Error ? error.message : 'The optimizer model setting could not be saved.'), { code: 'model-config-failed' });
+      }
+    },
   };
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -385,4 +598,11 @@ export function apply(ctx, config = {}) {
       void handleRequest(ctx, req, res, options);
     },
   }), 'prompt-choices: HTTP route');
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: MODEL_CONFIG_PATH,
+    handler: (req, res) => {
+      void handleModelConfigRequest(ctx, req, res, options);
+    },
+  }), 'prompt-choices: model config route');
 }

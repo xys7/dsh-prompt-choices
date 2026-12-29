@@ -13,7 +13,7 @@ const SOURCE = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 function loadClient() {
   const pending = [];
   const fetch = (url, init) => new Promise((resolve, reject) => {
-    const entry = { url, init, body: JSON.parse(init.body), signal: init.signal, resolve, reject, aborted: false };
+    const entry = { url, init, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined, signal: init?.signal, resolve, reject, aborted: false };
     if (init.signal !== undefined) {
       init.signal.addEventListener('abort', () => {
         entry.aborted = true;
@@ -348,7 +348,7 @@ test('panel warns (yellow) instead of blocking when a rewrite drops a soft numbe
   assert.ok(!collapsed.includes('因此不能替换'));
   assert.ok(!collapsed.includes('已保留原稿中的具体事实'), 'positive confirmation suppressed while warnings exist');
   // Expand.
-  const toggle = harness.buttons(harness.render()).find((b) => b.props['aria-expanded'] !== undefined);
+  const toggle = harness.buttons(harness.render()).find((b) => String(b.props.className ?? '').includes('dpc-warn-toggle'));
   assert.ok(toggle, 'warning strip toggle exists');
   assert.equal(toggle.props['aria-expanded'], false);
   toggle.props.onClick();
@@ -378,7 +378,7 @@ test('multiple warnings fold into one strip and token lists state the remainder 
   return run.then(async () => {
     const harness = createPanelHarness(client, 'A', world);
     const collapsed = harness.buttons(harness.render());
-    const strips = collapsed.filter((b) => b.props['aria-expanded'] !== undefined);
+    const strips = collapsed.filter((b) => String(b.props.className ?? '').includes('dpc-warn-toggle'));
     assert.equal(strips.length, 1, 'all warnings share one strip');
     assert.ok(harness.text(strips[0]).includes('改写有 3 项提醒：数字可能被改了、多出了原稿没有的内容 等'), 'several warnings are summarized by name');
     strips[0].props.onClick();
@@ -472,21 +472,33 @@ test('panel offers to put the original draft back when the composer lost it', as
  * the hooks the panel uses are implemented: useState/useRef/useEffect.
  */
 function createHookRuntime() {
-  const state = { hooks: new Map(), index: 0, effects: [], pendingEffects: [] };
+  const stores = new Map();
+  let current = null;
+  const storeFor = (key) => {
+    let store = stores.get(key);
+    if (store === undefined) {
+      store = { hooks: new Map(), index: 0, effects: [], pendingEffects: [] };
+      stores.set(key, store);
+    }
+    return store;
+  };
   return {
-    begin() { state.index = 0; state.pendingEffects = []; },
+    begin(key = 'default') { current = storeFor(key); current.index = 0; current.pendingEffects = []; },
     useState(initial) {
+      const state = current;
       const i = state.index; state.index += 1;
       if (!state.hooks.has(i)) state.hooks.set(i, { value: typeof initial === 'function' ? initial() : initial });
       const slot = state.hooks.get(i);
       return [slot.value, (next) => { state.hooks.set(i, { value: typeof next === 'function' ? next(slot.value) : next }); }];
     },
     useRef(initial) {
+      const state = current;
       const i = state.index; state.index += 1;
       if (!state.hooks.has(i)) state.hooks.set(i, { value: { current: initial } });
       return state.hooks.get(i).value;
     },
     useEffect(fn, deps) {
+      const state = current;
       const i = state.index; state.index += 1;
       const prev = state.hooks.get(i);
       const changed = prev === undefined || deps === undefined || prev.deps === undefined
@@ -498,9 +510,9 @@ function createHookRuntime() {
       if (changed) state.pendingEffects.push({ index: i, fn });
     },
     flush() {
-      for (const { index, fn } of state.pendingEffects.splice(0)) {
+      for (const { index, fn } of current.pendingEffects.splice(0)) {
         const cleanup = fn();
-        const slot = state.hooks.get(index);
+        const slot = current.hooks.get(index);
         if (slot !== undefined) slot.cleanup = typeof cleanup === 'function' ? cleanup : undefined;
       }
     },
@@ -524,7 +536,7 @@ function createPanelHarness(client, sessionId, world) {
         instance.state = instance.state ?? {};
         return expandNode(instance.render());
       }
-      runtime.begin();
+      runtime.begin(`screen:${sessionId}:${node.type}`);
       const out = node.type(node.props);
       runtime.flush();
       lastTree = out;
@@ -575,6 +587,11 @@ const LONG_DRAFT = '把 src/app.ts 的 retry 改成 3 次，超时 30 秒，参�
 const LONG_STRATEGIES = STRATEGIES.map((item) => ({ ...item }));
 
 function tick() { return new Promise((resolve) => setTimeout(resolve, 0)); }
+
+/** Pending requests that actually start an optimization (not optimizer-model config reads). */
+function optimizeCalls(client) {
+  return client.pending.filter((entry) => entry.url === '/plugin/prompt-choices/optimize');
+}
 
 test('submit watch reports only a confirmed commit, never manual clearing or a failed send', () => {
   const client = loadClient();
@@ -641,11 +658,11 @@ test('panel closes by itself after a confirmed send, keeps the results, and lets
   // The forced-empty composer must NOT be misread as draft loss: no restore notice ever appears.
   assert.ok(!harness.text(tree).includes('把原草稿放回输入框'));
   // The toolbar can bring the same results back; no new request is made.
-  assert.equal(client.pending.length, 1);
+  assert.equal(optimizeCalls(client).length, 1);
   client.reopenRun('A');
   tree = harness.render();
   assert.ok(harness.text(tree).includes('选择一份改写稿'), 'reopened panel shows the kept results');
-  assert.equal(client.pending.length, 1, 'reopening never re-requests');
+  assert.equal(optimizeCalls(client).length, 1, 'reopening never re-requests');
 
   // An in-flight run is NOT aborted by a confirmed send; it finishes in the background
   // and its result is stored hidden, reopenable from the toolbar.
@@ -767,9 +784,10 @@ test('clicking "重新生成" starts a second run with the current draft and ref
 
   // Clicking must not throw (it previously threw ReferenceError: rev is not defined)
   // and must issue a fresh request owned by the same session.
+  const optimizeRequests = () => client.pending.filter((entry) => entry.url === '/plugin/prompt-choices/optimize' && entry.init?.method !== 'GET');
   assert.doesNotThrow(() => regen.props.onClick());
-  assert.equal(client.pending.length, 2, 'a second optimize request was sent');
-  const second = client.pending[1];
+  assert.equal(optimizeRequests().length, 2, 'a second optimize request was sent');
+  const second = optimizeRequests()[1];
   assert.equal(second.body.draft, draft);
   assert.deepEqual(second.body.model, MODEL);
   assert.deepEqual(second.body.strategies, ['concise', 'structured', 'outcome']);
@@ -786,7 +804,7 @@ test('clicking "重新生成" starts a second run with the current draft and ref
   assert.equal(during, undefined, 'regenerate link is hidden while a new run is in flight');
 
   // The second run's result replaces the first run's candidates.
-  client.pending[1].resolve(response(make('第二版')));
+  second.resolve(response(make('第二版')));
   await tick();
   tree = harness.render();
   assert.equal(client.recordFor('A').phase, 'done');
@@ -991,8 +1009,12 @@ test('a run without a real session id is refused and the button is inert', () =>
     if (Array.isArray(node.props?.children)) node.props.children.forEach(visit);
   };
   visit(tree);
-  assert.equal(buttons.length, 1);
-  assert.equal(buttons[0].props.disabled, true, 'optimize button is inert without a session');
+  const optimize = buttons.filter((b) => String(b.props.className ?? '').includes('dpc-btn') && !String(b.props.className ?? '').includes('dpc-btn-arrow'));
+  const arrow = buttons.filter((b) => String(b.props.className ?? '').includes('dpc-btn-arrow'));
+  assert.equal(optimize.length, 1);
+  assert.equal(optimize[0].props.disabled, true, 'optimize button is inert without a session');
+  assert.equal(arrow.length, 1, 'model picker arrow rendered');
+  assert.equal(arrow[0].props.disabled, true, 'model picker is inert without a session');
   buttons[0].props.onClick();
   assert.equal(client.pending.length, 0);
   assert.equal(text.length >= 0, true);
@@ -1085,7 +1107,7 @@ test('a failed strategy can be retried alone without touching the other candidat
   assert.match(client.recordFor('A').note.text, /2 个版本已就绪/);
   // Retrying a ready candidate is refused.
   await client.retryCandidate('A', 'concise');
-  assert.equal(client.pending.length, 1, 'ready candidate needs no retry');
+  assert.equal(optimizeCalls(client).length, 1, 'ready candidate needs no retry');
   // Open the failed tab: it offers a per-version retry (and the other two stay listed).
   const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
   const harness = createPanelHarness(client, 'A', world);
@@ -1096,8 +1118,8 @@ test('a failed strategy can be retried alone without touching the other candidat
   const retryButton = harness.buttons(harness.render()).find((b) => harness.text(b) === '只重试这一版');
   assert.ok(retryButton, 'the failed version offers a single-version retry button');
   retryButton.props.onClick();
-  assert.equal(client.pending.length, 2);
-  const retryReq = client.pending[1];
+  assert.equal(optimizeCalls(client).length, 2);
+  const retryReq = optimizeCalls(client)[1];
   assert.deepEqual(retryReq.body.strategies, ['structured']);
   assert.equal(retryReq.body.draft, draft);
   assert.deepEqual(retryReq.body.model, MODEL);
@@ -1810,7 +1832,7 @@ test('warning strip uses human-readable titles, kinds and advice for all warning
   const collapsed = harness.text(harness.render());
   assert.ok(collapsed.includes('点开核对'), 'collapsed summary invites review');
   assert.ok(!collapsed.includes('warn.'), 'no raw i18n key leaks into the UI');
-  harness.buttons(harness.render()).find((b) => b.props['aria-expanded'] !== undefined).props.onClick();
+  harness.buttons(harness.render()).find((b) => String(b.props.className ?? '').includes('dpc-warn-toggle')).props.onClick();
   const expanded = harness.text(harness.render());
   assert.ok(expanded.includes('多出了原稿没有的内容'), 'title is plain language');
   assert.ok(!expanded.includes('warn.'), 'no raw key after expanding');
@@ -2212,4 +2234,392 @@ test('while versions are still generating the tabpanel is marked aria-busy; it c
   tree = harness.render();
   tabpanel = findPanel(tree);
   assert.equal(tabpanel.props['aria-busy'], undefined, 'aria-busy cleared after completion');
+});
+
+// ------------------------------------------- optimizer model selection (profile-level)
+const MODEL_CATALOG = {
+  default: { provider: 'deepseek-official', model: 'deepseek-flash' },
+  routableProviders: ['deepseek-official', 'cpa'],
+  groups: [
+    { id: 'deepseek-official', name: 'DeepSeek 官方', models: [{ id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash' }] },
+    { id: 'cpa', name: 'CPA', models: [{ id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro' }, { id: 'gpt-5.2', name: 'GPT-5.2' }] },
+  ],
+  failures: [],
+};
+
+/**
+ * Scripted transport for the optimizer-model config route and the optimize
+ * route: GET answers {model, catalog}, PUT records and applies (or fails), and
+ * an optimize request resolves with three trivial candidates.
+ */
+function scriptModelConfig(client, { model = null, catalog = MODEL_CATALOG, put = 'ok' } = {}) {
+  const puts = [];
+  const state = { model, catalog };
+  client.sandbox.fetch = (url, init) => new Promise((resolve, reject) => {
+    const entry = { url, init, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined, signal: init?.signal, resolve, reject, aborted: false };
+    entry.answer = () => {
+      if (url === '/plugin/prompt-choices/model-config') {
+        if (init.method === 'PUT') {
+          puts.push(entry.body);
+          if (put === 'ok') state.model = entry.body.model;
+          const payload = put === 'ok' ? { ok: true, model: entry.body.model }
+            : put === 'no-editor' ? { ok: false, error: { code: 'model-config-no-editor', message: 'no editor' } }
+              : { ok: false, error: { code: 'model-config-failed', message: 'disk full' } };
+          entry.resolve({ status: put === 'ok' ? 200 : 409, json: async () => payload });
+        } else {
+          entry.resolve({ status: 200, json: async () => ({ ok: true, model: state.model, catalog: state.catalog }) });
+        }
+        return;
+      }
+      if (url === '/plugin/prompt-choices/optimize') {
+        const strategies = Array.isArray(entry.body.strategies) ? entry.body.strategies : ['concise', 'structured', 'outcome'];
+        const candidates = strategies.map((id) => ({ id, label: id, description: '', prompt: `${id}：${entry.body.draft}`, ok: true, issues: [] }));
+        const route = entry.body.optimizerModel || entry.body.model || { provider: 'p', model: 'm' };
+        entry.resolve({ status: 200, json: async () => ({ ok: true, candidates, model: `${route.provider}/${route.model}` }) });
+      }
+    };
+    client.pending.push(entry);
+  });
+  return { puts, state };
+}
+
+/** Answer every scripted pending request. */
+async function settleAll(client) {
+  for (let round = 0; round < 10; round += 1) {
+    let progressed = false;
+    for (const entry of [...client.pending]) {
+      if (typeof entry.answer === 'function' && (entry.url === '/plugin/prompt-choices/model-config' || entry.url === '/plugin/prompt-choices/optimize')) {
+        entry.answer();
+        client.pending.splice(client.pending.indexOf(entry), 1);
+        progressed = true;
+      }
+    }
+    await tick();
+    if (!progressed) break;
+  }
+}
+
+/** Render a stateful slot entry (button or panel) with a class-component-aware expander. */
+function createEntryHarness(client, entryName, sessionId, world, projection) {
+  const entries = mount(client, world.locale === 'en' ? 'en' : 'zh');
+  const runtime = createHookRuntime();
+  client.hookRuntime.current = runtime;
+  const expand = (node) => {
+    if (Array.isArray(node)) return node.map(expand);
+    if (node === null || node === undefined || typeof node !== 'object') return node;
+    if (node.$$el === true && typeof node.type === 'function') {
+      if (node.type.prototype && node.type.prototype.render) {
+        const instance = new node.type(node.props);
+        instance.props = node.props;
+        instance.state = instance.state ?? {};
+        return expand(instance.render());
+      }
+      runtime.begin(node.type);
+      const out = node.type(node.props);
+      runtime.flush();
+      return expand(out);
+    }
+    if (node.$$el === true && Array.isArray(node.props?.children)) {
+      return { ...node, props: { ...node.props, children: node.props.children.map(expand) } };
+    }
+    return node;
+  };
+  const props = {
+    sessionId,
+    inputActions: { setDraft: (value) => { world.writes.push({ sessionId, value }); } },
+    useInput: (selector) => selector(world.input),
+    useSession: (selector) => selector(world.session ?? {}),
+    useSessions: (selector) => selector(world.sessions ?? { phase: 'ready', ids: ['A', 'B'], byId: { A: {}, B: {} } }),
+    useProjection: (name) => name === 'modelSelection' && typeof projection === 'function' ? projection() : undefined,
+  };
+  const flat = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach((child) => flat(child, out)); return out; }
+    out.push(node);
+    if (Array.isArray(node.props?.children)) node.props.children.forEach((child) => flat(child, out));
+    return out;
+  };
+  const textOf = (n) => {
+    if (n === null || n === undefined) return '';
+    if (typeof n === 'string' || typeof n === 'number') return String(n);
+    if (Array.isArray(n)) return n.map(textOf).join('');
+    if (n.$$el === true) {
+      if (n.props?.['aria-hidden'] === true || n.props?.['aria-hidden'] === 'true') return '';
+      return textOf(n.props?.children);
+    }
+    return '';
+  };
+  return {
+    render() {
+      client.hookRuntime.current = runtime;
+      runtime.begin(entries[entryName]);
+      const out = entries[entryName](props);
+      runtime.flush();
+      return expand(out);
+    },
+    flat,
+    textOf,
+    button(node, predicate) { return flat(node).find((n) => n.type === 'button' && predicate(n)); },
+    byClass(node, part) { return flat(node).find((n) => String(n.props?.className ?? '').includes(part)); },
+    menuItems(node) { return flat(node).filter((n) => n.props?.role === 'menuitemradio'); },
+  };
+}
+
+function optimizerWorld(overrides = {}) {
+  return { input: { draft: '把 src/app.ts 的 retry 改成 3 次', draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [], ...overrides };
+}
+
+test('optimizer model: the toolbar arrow opens a provider-grouped menu with "follow current session" first and full catalog entries', async () => {
+  const client = loadClient();
+  scriptModelConfig(client);
+  const world = optimizerWorld();
+  const projection = () => ({ next: { provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'high' } });
+  const h = createEntryHarness(client, 'conversation.input.right', 'A', world, projection);
+  let tree = h.render();
+  await settleAll(client);
+  tree = h.render();
+  const arrow = h.byClass(tree, 'dpc-btn-arrow');
+  assert.ok(arrow, 'arrow rendered next to the Optimize button');
+  assert.equal(arrow.props['aria-haspopup'], 'menu');
+  assert.equal(arrow.props['aria-expanded'], 'false');
+  assert.ok(arrow.props.title.includes('跟随当前会话'), 'arrow title describes the default mode');
+  assert.ok(arrow.props.title.includes('DeepSeek-V4.1-Flash'), 'arrow title names the session model it resolves to');
+  arrow.props.onClick();
+  tree = h.render();
+  const menu = h.flat(tree).find((n) => n.props?.role === 'menu');
+  assert.ok(menu, 'menu opened from the toolbar arrow');
+  const items = h.menuItems(tree);
+  const labels = items.map((n) => h.textOf(n));
+  assert.ok(labels[0].startsWith('跟随当前会话'), 'first entry is follow current session: ' + labels[0]);
+  assert.ok(labels[0].includes('DeepSeek-V4.1-Flash'), 'follow entry names the session model it resolves to');
+  assert.ok(labels.some((l) => l.includes('DeepSeek-V4-Pro') && l.includes('deepseek-v4-pro')), 'catalog model listed with id');
+  assert.ok(labels.some((l) => l.includes('GPT-5.2')), 'second provider listed');
+  assert.equal(items[0].props['aria-checked'], 'true', 'follow is checked by default');
+  assert.equal(items.filter((i) => i.props['aria-checked'] === 'true').length, 1);
+  assert.ok(h.textOf(menu).includes('对本机 DSH 的所有会话生效'), 'scope is stated in the menu');
+  // Escape closes the menu only.
+  menu.props.onKeyDown({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  tree = h.render();
+  assert.equal(h.flat(tree).some((n) => n.props?.role === 'menu'), false, 'Escape closes the model menu');
+  assert.equal(client.pending.filter((e) => e.url === '/plugin/prompt-choices/optimize').length, 0, 'opening the menu starts no optimization');
+});
+
+test('optimizer model: picking a catalog model saves it, later runs use the fixed route, and the DSH session model is untouched', async () => {
+  const client = loadClient();
+  const script = scriptModelConfig(client);
+  const world = optimizerWorld();
+  const projection = { next: { provider: 'deepseek-official', model: 'deepseek-flash' } };
+  const h = createEntryHarness(client, 'conversation.input.right', 'A', world, () => projection);
+  h.render();
+  await settleAll(client);
+  let tree = h.render();
+  h.byClass(tree, 'dpc-btn-arrow').props.onClick();
+  tree = h.render();
+  const pro = h.menuItems(tree).find((item) => h.textOf(item).includes('DeepSeek-V4-Pro'));
+  assert.ok(pro, 'catalog entry rendered as a menuitemradio');
+  pro.props.onClick();
+  await settleAll(client);
+  assert.equal(script.puts.length, 1);
+  assert.deepEqual(script.puts[0].model, { provider: 'cpa', model: 'deepseek-v4-pro' });
+  tree = h.render();
+  assert.equal(h.flat(tree).some((n) => n.props?.role === 'menu'), false, 'menu closed after picking');
+  assert.ok(h.byClass(tree, 'dpc-btn-arrow').props.title.includes('DeepSeek-V4-Pro'), 'arrow title reflects the fixed model');
+  // Next click on Optimize goes out with the fixed model, not the session's model.
+  const optimize = h.flat(tree).find((n) => n.type === 'button' && String(n.props?.className ?? '').includes('dpc-btn') && !String(n.props?.className ?? '').includes('dpc-btn-arrow'));
+  optimize.props.onClick();
+  await tick();
+  const call = client.pending.find((e) => e.url === '/plugin/prompt-choices/optimize');
+  assert.ok(call, 'optimize request sent');
+  assert.deepEqual(call.body.model, { provider: 'cpa', model: 'deepseek-v4-pro' });
+  assert.deepEqual(call.body.optimizerModel, { provider: 'cpa', model: 'deepseek-v4-pro' });
+  call.answer();
+  client.pending.splice(client.pending.indexOf(call), 1);
+  await tick(); await tick();
+  assert.equal(client.recordFor('A').model, 'DeepSeek-V4-Pro');
+  assert.equal(client.recordFor('A').route.fixed, 'DeepSeek-V4-Pro');
+  assert.equal(client.recordFor('A').route.provider, 'cpa');
+  // The projection (DSH's own session model) was never modified.
+  assert.deepEqual(JSON.parse(JSON.stringify(projection)), { next: { provider: 'deepseek-official', model: 'deepseek-flash' } });
+});
+
+test('optimizer model: follow mode sends the session-selection route; switching back saves null; regenerate re-resolves the current session model', async () => {
+  const client = loadClient();
+  const script = scriptModelConfig(client);
+  let projection = { next: { provider: 'deepseek-official', model: 'deepseek-flash' } };
+  const world = optimizerWorld();
+  const h = createEntryHarness(client, 'conversation.input.overlay', 'A', world, () => projection);
+  // Seed a finished run in follow mode through the normal button path.
+  const button = createEntryHarness(client, 'conversation.input.right', 'A', world, () => projection);
+  let btree = button.render();
+  await settleAll(client);
+  btree = button.render();
+  const optimize = button.flat(btree).find((n) => n.type === 'button' && String(n.props?.className ?? '').includes('dpc-btn') && !String(n.props?.className ?? '').includes('dpc-btn-arrow'));
+  optimize.props.onClick();
+  await settleAll(client);
+  await tick(); await tick();
+  assert.equal(client.recordFor('A').phase, 'done');
+  let tree = h.render();
+  let text = h.textOf(tree);
+  assert.ok(text.includes('优化模型：跟随当前会话（DeepSeek-V4.1-Flash）'), 'panel shows the follow mode with the resolved session model: ' + text.slice(0, 400));
+  // The DSH session switches model; regenerate must use the new one, not the old run's route.
+  projection = { next: { provider: 'cpa', model: 'gpt-5.2' } };
+  tree = h.render();
+  const regen = h.button(tree, (n) => h.textOf(n) === '重新生成');
+  assert.ok(regen, 'regenerate button present');
+  regen.props.onClick();
+  const regenCall = client.pending.find((e) => e.url === '/plugin/prompt-choices/optimize');
+  assert.ok(regenCall, 'regenerate request sent');
+  assert.deepEqual(regenCall.body.model, { provider: 'cpa', model: 'gpt-5.2' }, 'follow mode re-resolves the current session model');
+  regenCall.answer();
+  client.pending.splice(client.pending.indexOf(regenCall), 1);
+  await tick(); await tick();
+  // Now fix the optimizer model from the panel header, then switch back to follow via the menu.
+  tree = h.render();
+  const modelButton = (node) => h.flat(node).find((n) => String(n.props?.className ?? '').includes('dpc-modelbtn'));
+  const modelBtn = modelButton(tree);
+  assert.ok(modelBtn, 'panel header has the optimizer-model button');
+  assert.ok(h.textOf(modelBtn).includes('优化模型：跟随当前会话'), 'header shows follow mode: ' + h.textOf(modelBtn));
+  modelBtn.props.onClick();
+  tree = h.render();
+  const menu = h.flat(tree).find((n) => n.props?.role === 'menu');
+  assert.ok(menu, 'panel menu opened');
+  assert.equal(menu.props['data-anchor'], 'panel');
+  const pro = h.menuItems(tree).find((n) => h.textOf(n).includes('DeepSeek-V4-Pro'));
+  pro.props.onClick();
+  await settleAll(client);
+  assert.equal(script.puts.length, 1);
+  assert.deepEqual(script.puts[0].model, { provider: 'cpa', model: 'deepseek-v4-pro' });
+  tree = h.render();
+  assert.ok(h.textOf(tree).includes('优化模型：DeepSeek-V4-Pro'), 'header updates to the fixed model');
+  // Back to follow.
+  modelButton(tree).props.onClick();
+  tree = h.render();
+  const follow = h.menuItems(tree).find((n) => h.textOf(n).startsWith('跟随当前会话'));
+  follow.props.onClick();
+  await settleAll(client);
+  assert.equal(script.puts.length, 2);
+  assert.equal(script.puts[1].model, null);
+  tree = h.render();
+  assert.ok(h.textOf(tree).includes('优化模型：跟随当前会话'), 'header returns to follow mode');
+});
+
+test('optimizer model: a failed save keeps the previous setting and says so; save never touches session state', async () => {
+  const client = loadClient();
+  scriptModelConfig(client, { model: { provider: 'cpa', model: 'deepseek-v4-pro' }, put: 'failed' });
+  const world = optimizerWorld();
+  const h = createEntryHarness(client, 'conversation.input.right', 'A', world, () => ({ next: { provider: 'deepseek-official', model: 'deepseek-flash' } }));
+  h.render();
+  await settleAll(client);
+  let tree = h.render();
+  h.byClass(tree, 'dpc-btn-arrow').props.onClick();
+  tree = h.render();
+  // Currently fixed model is shown as checked; clicking "follow" attempts a save that fails.
+  const items = h.menuItems(tree);
+  assert.equal(items[0].props['aria-checked'], 'false');
+  const fixedRow = items.find((n) => h.textOf(n).includes('DeepSeek-V4-Pro'));
+  assert.equal(fixedRow.props['aria-checked'], 'true', 'configured fixed model is the checked entry');
+  items[0].props.onClick();
+  await settleAll(client);
+  tree = h.render();
+  const toastText = h.flat(tree).filter((n) => n.props?.role === 'status').map((n) => h.textOf(n)).join(' ');
+  assert.ok(toastText.includes('保存优化模型失败'), 'save failure is surfaced: ' + toastText);
+  assert.ok(h.byClass(tree, 'dpc-btn-arrow').props.title.includes('DeepSeek-V4-Pro'), 'previous fixed model is still in effect');
+  // Nothing else was sent: no optimization was started by saving/failing.
+  assert.equal(client.pending.filter((e) => e.url === '/plugin/prompt-choices/optimize').length, 0);
+});
+
+test('optimizer model: Escape in the open picker closes only the picker; IME composition keys and single retry route are respected', async () => {
+  const client = loadClient();
+  const script = scriptModelConfig(client);
+  const world = optimizerWorld();
+  const h = createEntryHarness(client, 'conversation.input.overlay', 'A', world, () => ({ next: { provider: 'deepseek-official', model: 'deepseek-flash' } }));
+  // Seed a partial run: structured failed, the rest ready.
+  const run = client.startRun({ draft: world.input.draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: world.input.draft, references: [] } });
+  client.pending[0].resolve({ status: 200, json: async () => ({ ok: true, model: 'p/m', candidates: [
+    { id: 'concise', label: '精准直给', description: '', prompt: 'ok 版本', ok: true, issues: [] },
+    { id: 'structured', label: '结构清晰', description: '', prompt: '', ok: false, issues: [{ code: 'rate-limited', severity: 'error', message: 'busy' }] },
+    { id: 'outcome', label: '目标导向', description: '', prompt: 'ok 版本 3', ok: true, issues: [] },
+  ] }) });
+  await run;
+  for (let i = 0; i < 4; i += 1) await tick();
+  let tree = h.render();
+  const escModelButton = () => h.flat(tree).find((n) => String(n.props?.className ?? '').includes('dpc-modelbtn'));
+  assert.ok(escModelButton(), 'model button in the panel header');
+  // Open the picker in the panel.
+  escModelButton().props.onClick();
+  tree = h.render();
+  assert.ok(h.flat(tree).some((n) => n.props?.role === 'menu'), 'panel picker opened');
+  // Escape while the picker is open closes only the picker, not the panel.
+  const esc = client.dispatchKey({ key: 'Escape', target: { tagName: 'BUTTON' } });
+  assert.equal(esc.prevented, true);
+  tree = h.render();
+  assert.equal(h.flat(tree).some((n) => n.props?.role === 'menu'), false, 'picker closed by Escape');
+  assert.equal(client.recordFor('A').hidden, false, 'panel stayed open when Escape closed the picker');
+  // A focused tab + press of Alt+↑/↓ while composing must not change selection.
+  tree = h.render();
+  const before = client.recordFor('A').selected;
+  client.dispatchKey({ key: 'ArrowDown', altKey: true, isComposing: true });
+  assert.equal(client.recordFor('A').selected, before, 'Alt+Arrow during IME composition is not hijacked');
+  // Esc during composition must not tuck the panel away.
+  client.dispatchKey({ key: 'Escape', isComposing: true });
+  assert.equal(client.recordFor('A').hidden, false, 'Esc during IME composition leaves the panel open');
+  // Retry the failed version: the request pins the run's own route even when a fixed optimizer model is configured later.
+  script.state.model = { provider: 'cpa', model: 'deepseek-v4-pro' };
+  // Simulate the configuration having been set after the run began: the run's record still holds its original route.
+  const retrying = client.retryCandidate('A', 'structured');
+  const retryReq = optimizeCalls(client).find((e) => Array.isArray(e.body?.strategies) && e.body.strategies.length === 1);
+  assert.ok(retryReq, 'retry request sent');
+  assert.deepEqual(retryReq.body.optimizerModel, MODEL, 'single retry pins the run route instead of the newly fixed model');
+  assert.deepEqual(retryReq.body.model, MODEL);
+  retryReq.answer();
+  client.pending.splice(client.pending.indexOf(retryReq), 1);
+  await retrying;
+  for (let i = 0; i < 4; i += 1) await tick();
+});
+
+test('optimizer model: a fixed model missing from the catalog is flagged unavailable but still used; a catalog failure keeps follow mode', async () => {
+  const client = loadClient();
+  const catalog = { ...MODEL_CATALOG, groups: MODEL_CATALOG.groups.map((g) => g.id === 'cpa' ? { ...g, models: g.models.filter((m) => m.id !== 'deepseek-v4-pro') } : g) };
+  scriptModelConfig(client, { model: { provider: 'cpa', model: 'deepseek-v4-pro' }, catalog });
+  const world = optimizerWorld();
+  const h = createEntryHarness(client, 'conversation.input.overlay', 'A', world, () => ({ next: { provider: 'deepseek-official', model: 'deepseek-flash' } }));
+  // Let config load first, then seed a finished run.
+  const button = createEntryHarness(client, 'conversation.input.right', 'A', world, () => ({ next: { provider: 'deepseek-official', model: 'deepseek-flash' } }));
+  button.render();
+  await settleAll(client);
+  const run = client.startRun({ draft: world.input.draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A' });
+  const call = client.pending.find((e) => e.url === '/plugin/prompt-choices/optimize');
+  assert.deepEqual(call.body.model, { provider: 'cpa', model: 'deepseek-v4-pro' }, 'configured model is sent as-is; the Host reports availability');
+  call.answer();
+  client.pending.splice(client.pending.indexOf(call), 1);
+  await run;
+  const tree = h.render();
+  assert.ok(h.textOf(tree).includes('所选的优化模型在当前可用模型中不可用'), 'unavailable notice shown');
+  // The picker still lists the missing fixed model as checked and disabled, plus the catalog and follow entry.
+  h.byClass(tree, 'dpc-modelbtn').props.onClick();
+  const tree2 = h.render();
+  const items = h.menuItems(tree2);
+  const missing = items.find((n) => h.textOf(n).includes('cpa/deepseek-v4-pro'));
+  assert.ok(missing, 'missing fixed model still shown in picker');
+  assert.equal(missing.props['aria-checked'], 'true', 'missing fixed model is marked as the selected one');
+  assert.equal(missing.props.disabled, true);
+  assert.ok(h.textOf(missing).includes('不可用'));
+  assert.ok(items.some((n) => h.textOf(n).includes('DeepSeek-V4.1-Flash') && !h.textOf(n).startsWith('跟随当前会话')), 'remaining catalog models still selectable');
+
+  // Catalog failure: following the session remains in effect.
+  const client3 = loadClient();
+  client3.sandbox.fetch = (url, init) => new Promise((resolve) => {
+    const entry = { url, init, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined, signal: init?.signal, resolve, reject() {}, aborted: false };
+    if (url === '/plugin/prompt-choices/model-config') entry.resolve({ status: 500, json: async () => ({ ok: false, error: { code: 'model-config-failed', message: 'offline' } }) });
+    client3.pending.push(entry);
+  });
+  const h3 = createEntryHarness(client3, 'conversation.input.right', 'A', world, () => undefined);
+  h3.render();
+  await tick(); await tick();
+  const run3 = client3.startRun({ draft: world.input.draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A' });
+  const call3 = client3.pending.find((e) => e.url === '/plugin/prompt-choices/optimize');
+  assert.deepEqual(call3.body.model, MODEL, 'catalog failure leaves following the session intact');
+  assert.equal(call3.body.optimizerModel, undefined);
+  call3.resolve(response(candidatesFor(world.input.draft)));
+  await run3;
 });

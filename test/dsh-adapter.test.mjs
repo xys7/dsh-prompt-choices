@@ -299,3 +299,189 @@ test('plain JSON mode stays the default (no stream flag) and is unchanged', asyn
     assert.equal(body.candidates.length, 3);
   });
 });
+
+// --------------------------------------------- optimizer-model configuration
+import {
+  MODEL_CONFIG_PATH, apply, handleModelConfigRequest, readModelCatalog, configuredOptimizerModel,
+  assertFixedModelAvailable, normalizeFixedModel,
+} from '../adapters/dsh/host.js';
+
+const CATALOG = {
+  default: { provider: 'deepseek-official', model: 'deepseek-flash' },
+  routableProviders: ['deepseek-official', 'cpa'],
+  groups: [
+    { id: 'deepseek-official', name: 'DeepSeek 官方', models: [{ id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash' }] },
+    { id: 'cpa', name: 'CPA', models: [{ id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro' }, { id: 'gpt-5.2', name: 'GPT-5.2' }] },
+  ],
+  failures: [{ id: 'broken', name: 'Broken provider', message: 'timeout' }],
+};
+
+test('the optimizer-model route GET returns follow-session by default plus DSH available-model catalog', async () => {
+  const ctx = ctxWith(fakeLlm(async () => ({ text: '{}' })), { modelController: { catalog: async () => CATALOG } });
+  await withServer(ctx, {}, async () => {}); // unused helper warm-up; real route below
+  const server = http.createServer((req, res) => { void handleModelConfigRequest(ctx, req, res, {}); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const response = await fetch(base, { method: 'GET' });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.model, null);
+    assert.deepEqual(body.catalog.groups.map((g) => [g.id, g.models.map((m) => m.id)]), [
+      ['deepseek-official', ['deepseek-flash']],
+      ['cpa', ['deepseek-v4-pro', 'gpt-5.2']],
+    ]);
+    assert.deepEqual(body.catalog.failures, [{ id: 'broken', name: 'Broken provider', message: 'timeout' }]);
+    const notAllowed = await fetch(base, { method: 'POST' });
+    assert.equal(notAllowed.status, 405);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('the optimizer-model route falls back to the LLM registry when no modelController is mounted', async () => {
+  const llm = fakeLlm(async () => ({ text: '{}' }));
+  llm.listProviders = () => [{ id: 'deepseek-account', name: 'DeepSeek 账号' }, { id: 'cpa', name: 'CPA' }];
+  llm.listModels = async (provider) => provider === 'cpa'
+    ? [{ id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro' }, { id: 'gpt-5.2', name: 'GPT-5.2' }]
+    : [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek-V4.1-Flash' }];
+  const catalog = await readModelCatalog(ctxWith(llm));
+  assert.deepEqual(catalog.groups.map((g) => g.id), ['deepseek-account', 'cpa']);
+  assert.equal(catalog.groups[1].models[0].name, 'DeepSeek-V4-Pro');
+  // No model service at all: undefined, the picker still keeps "follow session".
+  assert.equal(await readModelCatalog({ get: () => undefined }), undefined);
+});
+
+test('PUT persists the chosen optimizer model through DSH configEditor and rejects unknown models', async () => {
+  const ctx = ctxWith(fakeLlm(async () => ({ text: '{}' })), { modelController: { catalog: async () => CATALOG } });
+  const saved = [];
+  const options = { saveOptimizerModel: async (next) => { saved.push(next); } };
+  const server = http.createServer((req, res) => { void handleModelConfigRequest(ctx, req, res, options); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const put = (payload) => fetch(base, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+    const ok = await put({ model: { provider: 'cpa', model: 'deepseek-v4-pro' } });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true, model: { provider: 'cpa', model: 'deepseek-v4-pro' } });
+    assert.deepEqual(saved, [{ provider: 'cpa', model: 'deepseek-v4-pro' }]);
+    // Back to follow current session: stored as null.
+    const reset = await put({ model: null });
+    assert.equal(reset.status, 200);
+    assert.deepEqual(saved[1], null);
+    // Unknown model / incomplete pair: refused, nothing saved.
+    const unknown = await put({ model: { provider: 'nope', model: 'ghost' } });
+    assert.equal(unknown.status, 409);
+    assert.equal((await unknown.json()).error.code, 'optimizer-model-unavailable');
+    const incomplete = await put({ model: { provider: 'cpa' } });
+    assert.equal(incomplete.status, 400);
+    assert.equal((await incomplete.json()).error.code, 'invalid-model');
+    const bad = await fetch(base, { method: 'PUT', body: '{oops' });
+    assert.equal((await bad.json()).error.code, 'invalid-json');
+    assert.equal(saved.length, 2);
+    // Without a config editor the save reports its own code and does not pretend success.
+    const noEditor = http.createServer((req, res) => { void handleModelConfigRequest(ctx, req, res, {}); });
+    await new Promise((resolve) => noEditor.listen(0, '127.0.0.1', resolve));
+    try {
+      const response = await fetch(`http://127.0.0.1:${noEditor.address().port}`, {
+        method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: { provider: 'cpa', model: 'deepseek-v4-pro' } }),
+      });
+      assert.equal(response.status, 409);
+      assert.equal((await response.json()).error.code, 'model-config-no-editor');
+    } finally {
+      await new Promise((resolve) => noEditor.close(resolve));
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('a fixed optimizer model overrides the session model for every call and never changes the session selection', async () => {
+  const calls = [];
+  const llm = fakeLlm(async (options) => {
+    calls.push(options);
+    return { text: JSON.stringify({ prompt: '稳定排序' }) };
+  });
+  let selected = false;
+  const liveAgent = { model: { current: () => ({ provider: 'deepseek-account', model: 'deepseek-v4-flash' }), select: () => { selected = true; } } };
+  const ctx = ctxWith(llm, { agents: { get: () => liveAgent } });
+  const options = { getOptimizerModel: () => ({ provider: 'cpa', model: 'deepseek-v4-pro' }) };
+  await withServer(ctx, options, async (base) => {
+    const { status, body } = await post(base, { draft: '写个稳定排序', model: { provider: 'deepseek-account', model: 'deepseek-v4-flash' }, sessionId: 's1' });
+    assert.equal(status, 200);
+    assert.ok(body.ok === true);
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every((call) => call.provider === 'cpa' && call.model === 'deepseek-v4-pro'));
+    assert.equal(body.model, 'cpa/deepseek-v4-pro');
+  });
+  assert.equal(selected, false, 'optimization never switches the DSH session model');
+  // Null / absent configuration keeps following the live session model.
+  assert.equal(configuredOptimizerModel({ optimizerModel: null }), null);
+  assert.equal(configuredOptimizerModel({ optimizerModel: { provider: 'cpa', model: 'x' } }).model, 'x');
+  assert.deepEqual(configuredOptimizerModel({ getOptimizerModel: () => ({ value: { provider: 'p', model: 'm' }, get() { return this.value; } }) }), { provider: 'p', model: 'm' });
+  assert.equal(normalizeFixedModel({ provider: '', model: 'm' }), null);
+});
+
+test('a fixed model that left DSH catalog fails clearly before any model call is spent', async () => {
+  const calls = [];
+  const llm = fakeLlm(async (options) => { calls.push(options); return { text: '{"prompt":"x"}' }; });
+  llm.listProviders = () => [{ id: 'cpa', name: 'CPA' }];
+  llm.isModelInCatalog = async (provider, model) => provider === 'cpa' && model === 'deepseek-v4-pro';
+  const ctx = ctxWith(llm);
+  await withServer(ctx, { getOptimizerModel: () => ({ provider: 'cpa', model: 'removed-model' }) }, async (base) => {
+    const { status, body } = await post(base, { draft: '写个稳定排序' });
+    assert.equal(status, 503);
+    assert.equal(body.ok, false);
+    assert.equal(body.error.code, 'optimizer-model-unavailable');
+    assert.ok(body.error.message.includes('cpa/removed-model'));
+  });
+  await withServer(ctx, { getOptimizerModel: () => ({ provider: 'signed-out', model: 'any' }) }, async (base) => {
+    const { status, body } = await post(base, { draft: '写个稳定排序' });
+    assert.equal(status, 503);
+    assert.equal(body.error.code, 'optimizer-model-unavailable');
+  });
+  assert.equal(calls.length, 0, 'no request spent on an unavailable fixed model');
+  // An explicit per-run pin (e.g. a single retry of a run started with another model) wins over the saved setting.
+  const pinned = [];
+  const llm2 = fakeLlm(async (options) => { pinned.push(options); return { text: '{"prompt":"写个稳定排序"}' }; });
+  llm2.isModelInCatalog = async () => true;
+  const ctx2 = ctxWith(llm2);
+  await withServer(ctx2, { getOptimizerModel: () => ({ provider: 'cpa', model: 'deepseek-v4-pro' }) }, async (base) => {
+    const { status } = await post(base, { draft: '写个稳定排序', strategies: ['concise'], optimizerModel: { provider: 'deepseek-account', model: 'deepseek-v4-flash' } });
+    assert.equal(status, 200);
+  });
+  assert.equal(pinned[0].provider, 'deepseek-account');
+  assert.equal(pinned[0].model, 'deepseek-v4-flash');
+  // A broken catalog lookup is not fatal: the model call surfaces the authoritative error.
+  await assert.doesNotReject(() => assertFixedModelAvailable(ctxWith({ listProviders: () => [{ id: 'cpa' }], isModelInCatalog: async () => { throw new Error('catalog offline'); } }), { provider: 'cpa', model: 'deepseek-v4-pro' }));
+});
+
+test('apply registers the optimize and optimizer-model routes and saves through ctx.configEditor.edit', async () => {
+  const routes = [];
+  const edits = [];
+  const ctx = {
+    webServer: { register: (route) => { routes.push(route); return () => {}; } },
+    effect: (fn) => fn(),
+    fiber: { entry: { id: 'include:prompt-choices' } },
+    get: (name) => name === 'configEditor' ? { edit: async (entry, change) => { edits.push({ entry, current: { maxTokens: 4096, timeoutMs: 45000 } }); const next = change({ maxTokens: 4096, timeoutMs: 45000 }, {}); edits[edits.length - 1].next = next; } } : undefined,
+    llm: fakeLlm(async () => ({ text: '{}' })),
+    agents: { get: () => undefined },
+  };
+  apply(ctx, { maxTokens: 4096, timeoutMs: 45000, optimizerModel: null });
+  assert.deepEqual(routes.map((route) => route.path), ['/plugin/prompt-choices/optimize', MODEL_CONFIG_PATH]);
+  assert.ok(routes.every((route) => route.kind === 'exact' && typeof route.handler === 'function'));
+  // The save closure keeps other config fields and stores the pair or null.
+  const saveOption = routes[1].handler.toString();
+  assert.ok(saveOption.includes('handleModelConfigRequest'));
+  // Exercise the option closure directly through a fake request context.
+  const request = { method: 'PUT', on(event, fn) { if (event === 'data') fn(Buffer.from(JSON.stringify({ model: { provider: 'cpa', model: 'deepseek-v4-pro' } }))); if (event === 'end') fn(); if (event === 'error') return; }, destroy() {} };
+  const chunks = [];
+  const response = { writableEnded: false, headersSent: false, writeHead(status) { this.status = status; }, end(body) { chunks.push(body); this.writableEnded = true; } };
+  routes[1].handler(request, response);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(response.status, 200);
+  assert.equal(edits.length, 1);
+  assert.deepEqual(edits[0].next, { maxTokens: 4096, timeoutMs: 45000, optimizerModel: { provider: 'cpa', model: 'deepseek-v4-pro' } });
+  assert.equal(edits[0].entry.id, 'include:prompt-choices');
+});

@@ -129,6 +129,7 @@ window.__ModuleLoader__.load({
         'issue.quota-exhausted': '当前模型额度已用尽。',
         'issue.context-too-long': '草稿过长，超出该模型的上下文窗口。',
         'issue.model-unavailable': '当前会话还没有可用的模型，请先在 DSH 中选择模型。',
+        'issue.optimizer-model-unavailable': '配置的优化模型不可用；请在优化模型菜单中另选一个，或改回跟随当前会话。',
         'issue.no-adapter': '当前 DSH 没有提供这个模型通道。',
         'issue.aborted': '请求已取消。',
         'issue.timeout': '模型响应超时，请稍后重试。',
@@ -151,6 +152,28 @@ window.__ModuleLoader__.load({
         'draft.lost': '输入框里的草稿现在是空的。这一版是按你原来的草稿生成的；如果草稿不是你自己删掉的，可以一键恢复。',
         'draft.restore': '把原草稿放回输入框',
         'warn.inflated': '篇幅比原稿长了很多（超过 {limit} 字），请确认没有注水。',
+        'model.label': '优化模型',
+        'model.follow': '跟随当前会话',
+        'model.follow-aria': '优化模型：跟随当前会话模型',
+        'model.follow-aria-resolved': '优化模型：跟随当前会话（{model}）',
+        'model.fixed-aria': '优化模型：{model}',
+        'model.menu-aria': '选择优化所用的模型',
+        'model.menu-title': '优化模型（对本机 DSH 的所有会话生效）',
+        'model.follow-hint': '点优化时按该会话当前使用的模型解析',
+        'model.current-resolved': '{model}',
+        'model.current-unknown': '由 DSH 当前会话决定',
+        'model.save-failed': '保存优化模型失败，仍使用原来的设置。',
+        'model.unavailable': '所选的优化模型在当前可用模型中不可用，请重新选择或改回跟随当前会话。',
+        'model.unavailable-badge': '不可用',
+        'model.no-editor': '当前 DSH 配置不支持在界面中保存优化模型，请手动编辑 profile 配置。',
+        'model.loading': '正在读取可用模型…',
+        'model.load-error': '未能读取可用模型列表，可稍后刷新重试；当前设置保持不变。',
+        'model.catalog-missing': '当前 DSH 没有提供模型目录，只能保持当前设置。',
+        'model.none': '当前没有可选的模型',
+        'model.partial': '部分模型目录未能载入：{names}',
+        'model.configured': '优化模型已改为 {model}，之后新开的优化会使用它（不影响 DSH 会话自己的模型）。',
+        'model.followed': '优化模型已改回跟随当前会话。',
+        'model.scope-note': '此设置对本机 DSH 的所有会话生效。',
         'meta.chars': '{before} → {after} 字',
       },
       en: {
@@ -263,6 +286,7 @@ window.__ModuleLoader__.load({
         'issue.quota-exhausted': 'The selected model route has run out of quota.',
         'issue.context-too-long': 'The draft is too long for the selected model\'s context window.',
         'issue.model-unavailable': 'No model is available for this session yet. Pick one in DSH first.',
+        'issue.optimizer-model-unavailable': 'The configured optimizer model is unavailable. Pick another one in the optimizer model menu, or go back to following the session.',
         'issue.no-adapter': 'This DSH profile does not expose that model route.',
         'issue.aborted': 'The request was cancelled.',
         'issue.timeout': 'The model did not answer in time.',
@@ -285,6 +309,28 @@ window.__ModuleLoader__.load({
         'diff.removed': 'Removed or replaced text',
         'draft.lost': 'The composer is empty now. This version was generated from your original draft; if you did not clear it yourself, you can put it back.',
         'draft.restore': 'Put my original draft back',
+        'model.label': 'Optimizer model',
+        'model.follow': 'Follow current session',
+        'model.follow-aria': 'Optimizer model: follow the current session model',
+        'model.follow-aria-resolved': 'Optimizer model: follow current session ({model})',
+        'model.fixed-aria': 'Optimizer model: {model}',
+        'model.menu-aria': 'Choose the model used for optimization',
+        'model.menu-title': 'Optimizer model (applies to all sessions in this DSH profile)',
+        'model.follow-hint': 'Resolved from the session\'s current model each time you optimize',
+        'model.current-resolved': '{model}',
+        'model.current-unknown': 'Determined by the current DSH session',
+        'model.save-failed': 'Could not save the optimizer model; the previous setting is still in use.',
+        'model.unavailable': 'The selected optimizer model is not available in the current catalog. Pick another one or go back to following the session.',
+        'model.unavailable-badge': 'unavailable',
+        'model.no-editor': 'This DSH configuration cannot save the optimizer model from the UI; edit the profile configuration manually.',
+        'model.loading': 'Loading available models…',
+        'model.load-error': 'Could not load the available model list. Refresh to try again; the current setting is unchanged.',
+        'model.catalog-missing': 'This DSH installation provides no model catalog, so only the current setting is kept.',
+        'model.none': 'No models are available right now',
+        'model.partial': 'Some model catalogs could not be loaded: {names}',
+        'model.configured': 'Optimizer model set to {model}. New optimizations will use it; your DSH session model is untouched.',
+        'model.followed': 'Optimizer model is following the current session again.',
+        'model.scope-note': 'This setting applies to all sessions in this DSH profile.',
         'meta.chars': '{before} → {after} chars',
       },
     };
@@ -414,6 +460,37 @@ window.__ModuleLoader__.load({
       '.dpc-error-body{display:flex;flex-direction:column;gap:6px;align-items:flex-start}',
       '.dpc-tab .dpc-badge{height:15px;padding:0 4px;font-size:9px}',
       '.dpc-tab[data-diff="same"] .dpc-dot{background:var(--dsw-alias-label-secondary,#888);opacity:.6}',
+      '.dpc-btnrow{display:inline-flex;align-items:center;position:relative;flex:none}',
+      '.dpc-btn-arrow{display:inline-flex;align-items:center;justify-content:center;width:18px;height:28px;padding:0;border:none;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary,#6b7280);font:inherit;font-size:10px;line-height:1;cursor:pointer;flex:none}',
+      '@media (hover:hover){.dpc-btn-arrow:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#111827)}}',
+      '.dpc-btn-arrow:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px}',
+      '.dpc-btn-arrow:disabled{cursor:default;opacity:.45}',
+      '.dpc-modelmenu[data-anchor="panel"]{top:36px;right:6px;bottom:auto;z-index:5}@media (max-width:520px){.dpc-modelmenu[data-anchor="panel"]{left:6px;right:6px;width:auto}}',
+      '.dpc-modelmenu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:97;box-sizing:border-box;width:min(320px,86vw);max-height:min(52vh,380px);overflow-y:auto;padding:6px;border:0.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3));border-radius:12px;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-card-fill,#fff));box-shadow:0 12px 32px rgba(0,0,0,.22);color:var(--dsw-alias-label-primary,#111827);font-size:12px;line-height:1.45;text-align:left}',
+      '.dpc-modelmenu-head{padding:5px 8px 6px;font-size:11px;color:var(--dsw-alias-label-secondary,#6b7280);border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22));margin-bottom:4px}',
+      '.dpc-modelgroup{display:flex;flex-direction:column}',
+      '.dpc-modelgroup-sep{height:0;margin:4px 6px;border-top:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22))}',
+      '.dpc-modelgroup-title{padding:6px 8px 2px;font-size:10px;font-weight:600;letter-spacing:.02em;color:var(--dsw-alias-label-secondary,#6b7280);text-transform:none}',
+      '.dpc-modelopt{display:flex;align-items:center;gap:8px;width:100%;min-height:26px;padding:4px 8px;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font:inherit;font-size:12px;text-align:left;cursor:pointer}',
+      '.dpc-modelopt:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.1))}',
+      '.dpc-modelopt:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:-2px}',
+      '.dpc-modelopt[aria-checked="true"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 16%,transparent);font-weight:600}',
+      '.dpc-modelopt:disabled{cursor:default;opacity:.55}',
+      '.dpc-modelopt-check{flex:none;width:14px;display:inline-flex;justify-content:center;color:var(--dsw-alias-state-business-primary,#4176e6);font-weight:700}',
+      '.dpc-modelopt-name{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}',
+      '.dpc-modelopt-id{flex:none;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--dsw-alias-label-secondary,#6b7280);font-weight:400}',
+      '.dpc-modelbadge{flex:none;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 14%,transparent);color:var(--dsw-alias-state-business-primary,#4176e6);font-size:9px;font-weight:600;line-height:15px}',
+      '.dpc-modelnote{padding:5px 8px 3px;font-size:11px;color:var(--dsw-alias-label-secondary,#6b7280)}',
+      '.dpc-modelnote[data-tone="warn"]{color:var(--dsw-alias-state-warn-primary,#b45309)}',
+      '.dpc-modelstatus{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%;font-size:11px;color:var(--dsw-alias-label-secondary,#6b7280)}',
+      '.dpc-modelstatus[data-unavailable="true"]{color:var(--dsw-alias-state-warn-primary,#b45309)}',
+      '.dpc-modelbtn{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;height:24px;padding:0 8px;border:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.28));border-radius:999px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font:inherit;font-size:11px;line-height:1;cursor:pointer;white-space:nowrap}',
+      '.dpc-modelbtn[aria-expanded="true"]{border-color:var(--dsw-alias-state-business-primary,#4176e6)}',
+      '.dpc-modelbtn:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px}',
+      '.dpc-modelbtn:disabled{opacity:.55;cursor:default}',
+      '.dpc-modelbtn-text{overflow:hidden;text-overflow:ellipsis}',
+      '.dpc-headmodel{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px}',
+      '.dpc-headmodel .dpc-title{flex:none}',
       '.dpc-btn-progress{font-variant-numeric:tabular-nums}',
     ].join('');
 
@@ -535,7 +612,7 @@ window.__ModuleLoader__.load({
       strategies: [],       // [{ id, label, description }]
       candidates: {},       // id -> candidate | { pending: true }
       model: '',
-      route: null,          // { provider, model, reasoningEffort? } used for this run
+      route: null,          // { provider, model, reasoningEffort?, fixed? } used for this run
       note: null,           // { tone: 'ok' | 'warn' | 'info', text }
       lang: 'zh',           // locale used for this run's notes (also for single retries)
       busy: false,
@@ -567,6 +644,132 @@ window.__ModuleLoader__.load({
     // session that leaves DSH's session list is dropped immediately.
     const store = { runs: new Map(), listeners: new Set(), toasts: new Map(), toastTimers: new Map() };
 
+    // ------------------------------------------------- optimizer model config
+    /**
+     * Profile-level optimizer-model setting, mirrored from the Host (the single
+     * source of truth, persisted in the profile's cordis.patch.yml):
+     *   model: null            -> follow the DSH session's current model
+     *   model: { provider, model } -> always optimize with this model
+     * `catalog` mirrors DSH's own available-model catalog (ctx.remote.models.catalog),
+     * the same provider-grouped list its composer model menu uses.
+     */
+    const modelConfig = { model: null, catalog: null, catalogStatus: 'idle', catalogError: null };
+    /** Read-only snapshot handed to React; replaced only when something changed. */
+    let modelSnapshot = Object.freeze({ model: null, catalog: null, catalogStatus: 'idle', catalogError: null });
+    const modelListeners = new Set();
+    function publishModel() {
+      modelSnapshot = Object.freeze({
+        model: modelConfig.model,
+        catalog: modelConfig.catalog,
+        catalogStatus: modelConfig.catalogStatus,
+        catalogError: modelConfig.catalogError,
+      });
+      for (const listener of [...modelListeners]) {
+        try { listener(); } catch { /* one broken subscriber must not stop the rest */ }
+      }
+    }
+    /** Normalize a fixed optimizer model ({provider, model}) or null (follow session). */
+    function normalizeFixedModel(value) {
+      if (value === null || typeof value !== 'object') return null;
+      if (typeof value.provider !== 'string' || value.provider === '') return null;
+      if (typeof value.model !== 'string' || value.model === '') return null;
+      return { provider: value.provider, model: value.model };
+    }
+    function useModelConfig() {
+      const subscribe = React.useCallback((listener) => {
+        modelListeners.add(listener);
+        return () => { modelListeners.delete(listener); };
+      }, []);
+      const getSnapshot = React.useCallback(() => modelSnapshot, []);
+      return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    }
+    /** Walk the catalog groups; returns { group, entry } or null when the route is not listed. */
+    function findCatalogModel(catalog, route) {
+      if (route === null || catalog === null || !Array.isArray(catalog.groups)) return null;
+      for (const group of catalog.groups) {
+        if (group === null || typeof group !== 'object' || !Array.isArray(group.models)) continue;
+        if (group.id !== route.provider) continue;
+        for (const entry of group.models) {
+          if (entry !== null && typeof entry === 'object' && entry.id === route.model) return { group, entry };
+        }
+      }
+      return null;
+    }
+    /** Read the fixed-model catalog label, or the provider/model pair as-is when unavailable. */
+    function fixedModelLabel(route, catalog) {
+      const found = findCatalogModel(catalog, route);
+      return found === null ? `${route.provider}/${route.model}` : found.entry.name;
+    }
+    /** Host route for the optimizer-model setting. */
+    const MODEL_CONFIG_PATH = '/plugin/prompt-choices/model-config';
+    async function requestModelConfig(method, body) {
+      const init = { method, credentials: 'same-origin' };
+      if (body !== undefined) {
+        init.headers = { 'content-type': 'application/json' };
+        init.body = JSON.stringify(body);
+      }
+      let response;
+      try { response = await fetch(MODEL_CONFIG_PATH, init); } catch {
+        throw Object.assign(new Error('network'), { code: 'model-config-network' });
+      }
+      let data = null;
+      try { data = await response.json(); } catch { data = null; }
+      if (response.status === 401 || response.status === 403) throw Object.assign(new Error('rejected'), { code: 'model-config-untrusted' });
+      if (data === null || typeof data !== 'object') throw Object.assign(new Error('invalid response'), { code: 'model-config-failed' });
+      return data;
+    }
+    /**
+     * Load the saved optimizer-model setting and DSH's available-model catalog
+     * from the Host in one round trip. The catalog is the same provider-grouped
+     * list the composer model menu uses; without a mounted catalog the picker
+     * still offers "follow the current session".
+     */
+    async function loadModelConfig() {
+      if (modelConfig.catalogStatus === 'loading') return;
+      modelConfig.catalogStatus = 'loading';
+      publishModel();
+      try {
+        const data = await requestModelConfig('GET');
+        if (data.ok === true) {
+          modelConfig.model = normalizeFixedModel(data.model);
+          if (data.catalog !== undefined && data.catalog !== null && typeof data.catalog === 'object') {
+            modelConfig.catalog = data.catalog;
+            modelConfig.catalogStatus = 'ready';
+            modelConfig.catalogError = null;
+          } else {
+            modelConfig.catalogStatus = 'unavailable';
+            modelConfig.catalogError = null;
+          }
+        } else {
+          modelConfig.catalogStatus = 'error';
+          modelConfig.catalogError = data.error?.message ?? null;
+        }
+      } catch (error) {
+        modelConfig.catalogStatus = 'error';
+        modelConfig.catalogError = error?.message ?? null;
+      }
+      publishModel();
+    }
+    /** Save the optimizer-model choice in the Host's profile configuration. */
+    async function saveModelConfig(route, locale, sessionId) {
+      const t = (key, params) => translate(locale, key, params);
+      try {
+        const data = await requestModelConfig('PUT', { model: route });
+        if (data.ok !== true) {
+          const code = data.error?.code;
+          showToast(sessionId, t(code === 'model-config-no-editor' ? 'model.no-editor' : 'model.save-failed'));
+          return false;
+        }
+        modelConfig.model = normalizeFixedModel(data.model);
+        publishModel();
+        const label = modelConfig.model === null ? '' : fixedModelLabel(modelConfig.model, modelConfig.catalog);
+        showToast(sessionId, modelConfig.model === null ? t('model.followed') : t('model.configured', { model: label }));
+        return true;
+      } catch {
+        showToast(sessionId, t('model.save-failed'));
+        return false;
+      }
+    }
     function isLiveRun(run) {
       return run.busy || run.controller !== null || run.streaming === true
         || Object.keys(run.retrying ?? {}).length > 0;
@@ -991,7 +1194,8 @@ window.__ModuleLoader__.load({
       // The host uses a few wire codes that differ from the UI keys.
       const alias = code === 'model-timeout' ? 'timeout' : code;
       const known = ['model-failed', 'rate-limited', 'model-not-authorized', 'quota-exhausted', 'context-too-long',
-        'model-unavailable', 'no-adapter', 'timeout', 'network', 'untrusted', 'draft-too-long', 'payload-too-large'];
+        'model-unavailable', 'no-adapter', 'timeout', 'network', 'untrusted', 'draft-too-long', 'payload-too-large',
+        'optimizer-model-unavailable'];
       if (alias === 'payload-too-large') return 'issue.draft-too-long';
       return known.includes(alias) ? `issue.${alias}` : 'issue.model-failed';
     }
@@ -1019,14 +1223,21 @@ window.__ModuleLoader__.load({
       const startedAt = Date.now();
       const lang = isEnglish(locale) ? 'en' : 'zh';
       const t = (key, params) => translate(locale, key, params);
+      // The profile's fixed optimizer model wins over the session's model when
+      // one is configured; otherwise `model` (the DSH session selection resolved
+      // by the caller, and finally by the Host) is used unchanged.
+      const fixed = modelConfig.model;
+      const effective = fixed !== null ? { ...fixed } : model;
+      const fixedLabel = fixed === null ? '' : fixedModelLabel(fixed, modelConfig.catalog);
+      const runRoute = effective ? { ...effective, ...(fixed !== null ? { fixed: fixedLabel || `${fixed.provider}/${fixed.model}` } : {}) } : null;
       emit(sessionId, {
         requestId, phase: 'running', busy: true, controller,
         hidden: false, sent: false, closedBy: null, handoff: false, startedAt, finishedAt: 0,
         baseDraft: draft, baseRev: rev, origin: origin ?? null, adopted: null,
         selected: strategies[0]?.id ?? null, focused: null, note: null,
         strategies, candidates: Object.fromEntries(strategies.map((item) => [item.id, { pending: true }])),
-        model: model ? `${model.provider}/${model.model}` : '',
-        route: model || null,
+        model: fixed !== null ? fixedLabel || `${fixed.provider}/${fixed.model}` : model ? `${model.provider}/${model.model}` : '',
+        route: runRoute,
         lang, streaming: false, retrying: {}, retried: {}, retryControllers: {},
       });
       try {
@@ -1036,7 +1247,8 @@ window.__ModuleLoader__.load({
           locale: lang,
           strategies: strategies.map((item) => item.id),
           stream: true,
-          ...(model ? { model } : {}),
+          ...(effective ? { model: effective } : {}),
+          ...(fixed !== null ? { optimizerModel: fixed } : {}),
           ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId, withContext: true } : {}),
         }, controller.signal, (candidate, eventModel) => {
           // Progressive mode: one strategy just settled. Show it immediately
@@ -1107,7 +1319,7 @@ window.__ModuleLoader__.load({
           finishedAt: stillRetrying ? 0 : Date.now(), streaming: false,
           retrying: stillRetrying ? leftRetrying : {}, retryControllers: stillRetrying ? leftControllers : {},
           candidates: nextCandidates, selected: keepSelected,
-          model: typeof body.model === 'string' ? body.model : current.model,
+          model: fixed !== null ? (fixedLabel || `${fixed.provider}/${fixed.model}`) : typeof body.model === 'string' ? body.model : current.model,
           // A partial or total failure is reported in `note`; each failed
           // version additionally offers its own single-version retry.
           note: settle.okCount === strategies.length ? null
@@ -1188,7 +1400,7 @@ window.__ModuleLoader__.load({
           draft: snap.baseDraft,
           locale: lang,
           strategies: [strategyId],
-          ...(snap.route ? { model: snap.route } : {}),
+          ...(snap.route ? { model: { provider: snap.route.provider, model: snap.route.model }, optimizerModel: { provider: snap.route.provider, model: snap.route.model } } : {}),
           ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId, withContext: true } : {}),
         }, controller.signal);
         const now = recordFor(sessionId);
@@ -1449,6 +1661,133 @@ window.__ModuleLoader__.load({
     // (DSH supplies it as a standard prop; bare test harnesses may omit it).
     function useNoSessions() { return undefined; }
 
+    /**
+     * THE optimizer-model picker: a menuitemradio list grouped by provider,
+     * shared by the toolbar menu (next to the Optimize button) and the panel
+     * header. The first entry always follows the DSH session's current model.
+     * It never touches the DSH session's own model: only this plugin's config.
+     */
+    function OptimizerModelMenu(props) {
+      const { t, menuId, labelId, model, catalog, status, currentModel, onPick, onClose } = props;
+      const menuRef = React.useRef(null);
+      const firstRef = React.useRef(null);
+      React.useEffect(() => { firstRef.current?.focus?.(); }, []);
+      const groups = catalog !== null && Array.isArray(catalog.groups) ? catalog.groups : [];
+      const failures = catalog !== null && Array.isArray(catalog.failures) ? catalog.failures : [];
+      const providerName = (id) => {
+        for (const group of groups) if (group && group.id === id) return typeof group.name === 'string' && group.name !== '' ? group.name : id;
+        return id;
+      };
+      // Menu sections: the follow entry first, then one group per provider
+      // from DSH's own catalog; a configured model that left the catalog
+      // stays visible (checked, disabled) so the user can see what is set.
+      const sections = [];
+      const sectionByProvider = new Map();
+      const listed = new Set();
+      for (const group of groups) {
+        if (group === null || typeof group !== 'object' || typeof group.id !== 'string' || !Array.isArray(group.models)) continue;
+        const section = { id: group.id, name: typeof group.name === 'string' && group.name !== '' ? group.name : group.id, rows: [] };
+        sections.push(section);
+        sectionByProvider.set(group.id, section);
+        for (const entry of group.models) {
+          if (entry === null || typeof entry !== 'object' || typeof entry.id !== 'string' || entry.id === '') continue;
+          listed.add(`${group.id}\u0000${entry.id}`);
+          const name = typeof entry.name === 'string' && entry.name !== '' ? entry.name : entry.id;
+          section.rows.push({
+            key: `${group.id}\u0000${entry.id}`,
+            checked: model !== null && model.provider === group.id && model.model === entry.id,
+            label: name,
+            secondary: name === entry.id ? '' : entry.id,
+            disabled: false,
+            badge: '',
+            onClick: () => onPick({ provider: group.id, model: entry.id }),
+          });
+        }
+      }
+      const missing = model !== null && !listed.has(`${model.provider}\u0000${model.model}`)
+        ? { key: `missing\u0000${model.provider}\u0000${model.model}`, checked: true, label: `${model.provider}/${model.model}`, secondary: '', disabled: true, badge: t('model.unavailable-badge'), onClick: () => {} }
+        : null;
+      const onKeyDown = (event) => {
+        const items = Array.from(menuRef.current?.querySelectorAll?.('[role="menuitemradio"]:not([disabled])') ?? []);
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); return; }
+        if (event.key === 'Tab') { onClose(); return; }
+        const at = items.indexOf(event.target);
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (items.length === 0) return;
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          items[(at + step + items.length) % items.length]?.focus?.();
+          return;
+        }
+        if (event.key === 'Home' || event.key === 'End') {
+          event.preventDefault();
+          items[event.key === 'Home' ? 0 : items.length - 1]?.focus?.();
+          return;
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          if (at >= 0) items[at].click?.();
+        }
+      };
+      const optionButton = (row, ref) => h('button', {
+        key: row.key, type: 'button', role: 'menuitemradio', 'aria-checked': row.checked ? 'true' : 'false',
+        className: 'dpc-modelopt', ref, disabled: row.disabled, onClick: row.onClick,
+      },
+        h('span', { className: 'dpc-modelopt-check', 'aria-hidden': true }, row.checked ? '✓' : ''),
+        h('span', { className: 'dpc-modelopt-name' }, row.label),
+        row.badge !== '' ? h('span', { className: 'dpc-modelbadge' }, row.badge) : null,
+        row.secondary !== '' ? h('span', { className: 'dpc-modelopt-id' }, row.secondary) : null,
+      );
+      const followChecked = model === null;
+      const anchor = props.anchor === 'panel' ? 'panel' : 'right';
+      return h('div', {
+        className: 'dpc-modelmenu', 'data-anchor': anchor, id: menuId, role: 'menu', 'aria-label': labelId ? undefined : t('model.menu-aria'), 'aria-labelledby': labelId, ref: menuRef,
+        tabIndex: -1, onKeyDown, onMouseDown: (event) => event.stopPropagation(), onClick: (event) => event.stopPropagation(),
+      },
+        h('div', { className: 'dpc-modelmenu-head' }, t('model.menu-title')),
+        optionButton({ key: 'follow', checked: followChecked, label: t('model.follow'), secondary: currentModel || t('model.current-unknown'), disabled: false, badge: '', onClick: () => onPick(null) }, firstRef),
+        status === 'loading' ? h('div', { className: 'dpc-modelnote', role: 'status' }, t('model.loading')) : null,
+        status === 'error' ? h('div', { className: 'dpc-modelnote', 'data-tone': 'warn', role: 'status' }, t('model.load-error'), catalog?.error ? ` (${catalog.error})` : '') : null,
+        status === 'unavailable' ? h('div', { className: 'dpc-modelnote', 'data-tone': 'warn', role: 'status' }, t('model.catalog-missing')) : null,
+        sections.length > 0 ? h('div', { className: 'dpc-modelgroup-sep', 'aria-hidden': true }) : null,
+        ...sections.filter((section) => section.rows.length > 0).map((section) => h('div', {
+          key: `group-${section.id}`, className: 'dpc-modelgroup', role: 'group', 'aria-label': section.name,
+        },
+          h('div', { className: 'dpc-modelgroup-title' }, section.name),
+          ...section.rows.map((row) => optionButton(row, undefined)),
+          section.id === model?.provider && missing !== null ? optionButton(missing, undefined) : null,
+        )),
+        missing !== null && !sections.some((section) => section.id === model.provider)
+          ? h('div', { className: 'dpc-modelgroup', role: 'group', 'aria-label': providerName(model.provider) },
+            h('div', { className: 'dpc-modelgroup-title' }, providerName(model.provider)),
+            optionButton(missing, undefined),
+          )
+          : null,
+        sections.length === 0 && missing === null && status === 'ready'
+          ? h('div', { className: 'dpc-modelnote', 'data-tone': 'warn', role: 'status' }, t('model.none'))
+          : null,
+        failures.length > 0 ? h('div', { className: 'dpc-modelnote', 'data-tone': 'warn' }, t('model.partial', { names: failures.map((failure) => (failure && typeof failure.name === 'string' ? failure.name : failure?.id ?? '')).filter((name) => name !== '').join('、') })) : null,
+        h('div', { className: 'dpc-modelnote' }, t('model.scope-note')),
+      );
+    }
+
+    /**
+     * Resolve the model the optimize button would currently use, for display:
+     * the fixed model if configured, otherwise the DSH session's current model
+     * as read from its `modelSelection` projection (page reading; the Host
+     * still resolves the authoritative live-agent model at request time).
+     */
+    function solveSessionModel(useProjection) {
+      try {
+        const selection = typeof useProjection === 'function' ? useProjection('modelSelection') : undefined;
+        const pick = selection && typeof selection === 'object' ? selection.next ?? selection.lastUsed : undefined;
+        if (pick && typeof pick.provider === 'string' && typeof pick.model === 'string') {
+          return { provider: pick.provider, model: pick.model, ...(typeof pick.reasoningEffort === 'string' ? { reasoningEffort: pick.reasoningEffort } : {}) };
+        }
+      } catch { /* projection unavailable */ }
+      return undefined;
+    }
+
     function makeButton(ctx) {
       return function OptimizeButton(props) {
         const { sessionId, useInput, useProjection, useSessions } = props;
@@ -1463,6 +1802,30 @@ window.__ModuleLoader__.load({
         const claim = useInput((state) => state.claim);
         const snap = useRun(sessionId);
         const toast = useToast(sessionId);
+        const modelState = useModelConfig();
+        const [menuOpen, setMenuOpen] = React.useState(false);
+        const menuRef = React.useRef(null);
+        const arrowRef = React.useRef(null);
+
+        React.useEffect(() => {
+          // Load the saved optimizer model + DSH's available-model catalog once
+          // per page; failures keep the "follow session" default untouched.
+          if (modelConfig.catalogStatus === 'idle') void loadModelConfig();
+        }, []);
+
+        React.useEffect(() => {
+          if (!menuOpen || typeof document === 'undefined') return undefined;
+          const onPress = (event) => {
+            const menu = menuRef.current;
+            const arrow = arrowRef.current;
+            const target = event.target;
+            if (menu !== null && typeof menu.contains === 'function' && menu.contains(target)) return;
+            if (arrow !== null && typeof arrow.contains === 'function' && arrow.contains(target)) return;
+            setMenuOpen(false);
+          };
+          document.addEventListener('mousedown', onPress, true);
+          return () => document.removeEventListener('mousedown', onPress, true);
+        }, [menuOpen]);
 
         React.useEffect(() => {
           // The "type something first" hint is stale as soon as there is text.
@@ -1476,6 +1839,30 @@ window.__ModuleLoader__.load({
         const hasSession = typeof sessionId === 'string' && sessionId !== '';
         const reopenable = snap.phase === 'done' && snap.hidden === true;
         const clickable = hasSession && (running || phase === 'plain' || reopenable);
+        const fixed = modelState.model;
+        const sessionModel = solveSessionModel(useProjection);
+        const catalog = modelState.catalog;
+        const sessionModelName = sessionModel === undefined ? ''
+          : (findCatalogModel(catalog, sessionModel)?.entry?.name ?? sessionModel.model);
+        const currentLabel = sessionModel === undefined
+          ? t('model.current-unknown')
+          : t('model.current-resolved', { model: sessionModelName });
+        const fixedLabel = fixed === null ? '' : fixedModelLabel(fixed, catalog);
+        const arrowTitle = fixed !== null ? t('model.fixed-aria', { model: fixedLabel }) : (sessionModelName !== '' ? t('model.follow-aria-resolved', { model: sessionModelName }) : t('model.follow-aria'));
+
+        const onArrow = () => {
+          const willOpen = !menuOpen;
+          setMenuOpen(willOpen);
+          // A failed catalog load is retried the next time the picker opens.
+          if (willOpen && (modelConfig.catalogStatus === 'error' || modelConfig.catalogStatus === 'idle')) void loadModelConfig();
+        };
+        const closeMenu = () => { setMenuOpen(false); arrowRef.current?.focus?.(); };
+        const switchModel = (next) => {
+          setMenuOpen(false);
+          arrowRef.current?.focus?.();
+          if ((next === null && modelState.model === null) || (next !== null && modelState.model !== null && next.provider === modelState.model.provider && next.model === modelState.model.model)) return;
+          void saveModelConfig(next, locale, sessionId);
+        };
 
         const onClick = () => {
           clearToast(sessionId);
@@ -1491,14 +1878,7 @@ window.__ModuleLoader__.load({
             showToast(sessionId, t('issue.draft-too-long', { limit: MAX_DRAFT_CHARS }));
             return;
           }
-          let model;
-          try {
-            const selection = typeof useProjection === 'function' ? useProjection('modelSelection') : undefined;
-            const pick = selection && typeof selection === 'object' ? selection.next ?? selection.lastUsed : undefined;
-            if (pick && typeof pick.provider === 'string' && typeof pick.model === 'string') {
-              model = { provider: pick.provider, model: pick.model, ...(typeof pick.reasoningEffort === 'string' ? { reasoningEffort: pick.reasoningEffort } : {}) };
-            }
-          } catch { model = undefined; }
+          const model = solveSessionModel(useProjection);
           const strategies = [
             { id: 'concise', label: strategyLabel(t, 'concise'), description: t('strategy.concise.desc') },
             { id: 'structured', label: strategyLabel(t, 'structured'), description: t('strategy.structured.desc') },
@@ -1523,23 +1903,42 @@ window.__ModuleLoader__.load({
         const title = reopenable ? t('panel.reopen')
           : running ? (snap.hidden ? t('button.hidden-running') : t('button.busy'))
             : hasDraft ? t('button.title') : t('button.empty');
+        const menuId = `dpc-modelmenu-btn-${String(sessionId)}`;
+        const arrowDisabled = !hasSession;
         return h(React.Fragment, null,
           h('style', null, CSS),
-          h('button', {
-            type: 'button',
-            className: 'dpc-btn',
-            'data-active': active ? 'true' : 'false',
-            'data-parked': reopenable ? 'true' : 'false',
-            'data-empty': !hasDraft && !running && !reopenable ? 'true' : 'false',
-            'aria-label': reopenable ? t('panel.reopen') : t('button.aria'),
-            'aria-expanded': active,
-            title,
-            disabled: !clickable,
-            onMouseDown: (event) => { event.preventDefault(); },
-            onClick,
-          },
-            h(Sparkle, { spinning: running && !reopenable }),
-            h('span', null, label),
+          h('span', { className: 'dpc-btnrow' },
+            h('button', {
+              type: 'button',
+              className: 'dpc-btn',
+              'data-active': active ? 'true' : 'false',
+              'data-parked': reopenable ? 'true' : 'false',
+              'data-empty': !hasDraft && !running && !reopenable ? 'true' : 'false',
+              'aria-label': reopenable ? t('panel.reopen') : t('button.aria'),
+              'aria-expanded': active,
+              title,
+              disabled: !clickable,
+              onMouseDown: (event) => { event.preventDefault(); },
+              onClick,
+            },
+              h(Sparkle, { spinning: running && !reopenable }),
+              h('span', null, label),
+            ),
+            h('button', {
+              type: 'button', className: 'dpc-btn-arrow', ref: arrowRef,
+              'aria-haspopup': 'menu', 'aria-expanded': menuOpen ? 'true' : 'false',
+              'aria-controls': menuOpen ? menuId : undefined,
+              'aria-label': t('model.menu-aria'), title: `${arrowTitle} — ${t('model.menu-aria')}`,
+              disabled: arrowDisabled,
+              onMouseDown: (event) => { event.preventDefault(); },
+              onClick: onArrow,
+            }, '▾'),
+            menuOpen
+              ? h(OptimizerModelMenu, {
+                t, menuId, labelId: undefined, model: modelState.model, catalog, status: modelState.catalogStatus,
+                currentModel: currentLabel, onPick: switchModel, onClose: closeMenu, anchor: 'right',
+              })
+              : null,
           ),
           toast !== null
             ? h('div', { className: 'dpc-toast', role: 'status' },
@@ -1573,16 +1972,48 @@ window.__ModuleLoader__.load({
         const occurrences = useInput((state) => state.occurrences);
         const claim = useInput((state) => state.claim);
         const snap = useRun(sessionId);
+        const modelState = useModelConfig();
         const [view, setView] = React.useState('changes');
         const [copied, setCopied] = React.useState(false);
         const [warnOpen, setWarnOpen] = React.useState(false);
+        const [modelMenuOpen, setModelMenuOpen] = React.useState(false);
         const panelRef = React.useRef(null);
+        const modelBtnRef = React.useRef(null);
+        const modelMenuRef = React.useRef(null);
         const diffCache = React.useRef(new Map());
         const keyRef = React.useRef({});
         const previousFocus = React.useRef(null);
         // Hidden = sent/closed; the record (and an in-flight request) survives.
         const hasSession = typeof sessionId === 'string' && sessionId !== '';
         const open = hasSession && (snap.phase === 'running' || snap.phase === 'done') && snap.hidden !== true;
+        const fixed = modelState.model;
+        const catalog = modelState.catalog;
+        const fixedLabel = fixed === null ? '' : fixedModelLabel(fixed, catalog);
+        const fixedMissing = fixed !== null && modelState.catalogStatus === 'ready' && findCatalogModel(catalog, fixed) === null;
+        const sessionModel = solveSessionModel(props.useProjection);
+        const sessionModelName = sessionModel === undefined ? '' : (findCatalogModel(catalog, sessionModel)?.entry?.name ?? sessionModel.model);
+        const modelMenuId = `dpc-modelmenu-panel-${String(sessionId)}`;
+        const modelStatusText = fixed !== null
+          ? fixedLabel
+          : `${t('model.follow')}${sessionModelName !== '' ? `（${sessionModelName}）` : ''}`;
+        const modelBtnTitle = fixed !== null ? t('model.fixed-aria', { model: fixedLabel }) : t('model.follow-aria');
+
+        React.useEffect(() => { if (modelConfig.catalogStatus === 'idle') void loadModelConfig(); }, []);
+        React.useEffect(() => {
+          if (!modelMenuOpen || typeof document === 'undefined') return undefined;
+          const onPress = (event) => {
+            const menu = modelMenuRef.current;
+            const btn = modelBtnRef.current;
+            const target = event.target;
+            if (menu !== null && typeof menu.contains === 'function' && menu.contains(target)) return;
+            if (btn !== null && typeof btn.contains === 'function' && btn.contains(target)) return;
+            setModelMenuOpen(false);
+          };
+          document.addEventListener('mousedown', onPress, true);
+          return () => document.removeEventListener('mousedown', onPress, true);
+        }, [modelMenuOpen]);
+        // Close the open model menu when the panel itself is tucked away.
+        React.useEffect(() => { if (!open && modelMenuOpen) setModelMenuOpen(false); }, [open, modelMenuOpen]);
 
         // Record what the composer actually holds right after an adoption:
         // DSH's editor may normalize whitespace on the way in (paragraphs vs
@@ -1734,8 +2165,13 @@ window.__ModuleLoader__.load({
           // previous run actually used. If the draft was edited while the user
           // was in another session, the old base draft would be stale.
           const nextDraft = draft.trim() !== '' ? draft : snap.baseDraft;
+          // New run, new model resolution: a fixed optimizer model is applied
+          // inside startRun; in follow mode the session's current model is read
+          // again instead of reusing the route of an earlier run.
+          const nextModel = modelConfig.model !== null ? undefined
+            : (solveSessionModel(props.useProjection) ?? (snap.route && snap.route.fixed === undefined ? snap.route : undefined));
           void startRun({
-            draft: nextDraft, rev: draftRev, model: snap.route || undefined, locale, strategies, sessionId,
+            draft: nextDraft, rev: draftRev, model: nextModel, locale, strategies, sessionId,
             origin: snapshotOf({ draft: nextDraft, occurrences, claim }),
           });
         };
@@ -1765,6 +2201,20 @@ window.__ModuleLoader__.load({
           if (!open) return undefined;
           const onKey = (event) => {
             const state = keyRef.current || {};
+            // An IME composing a candidate owns every key (Esc cancels the
+            // candidate list, arrows move through it): never hijack it.
+            if (event.isComposing === true) return;
+            // The optimizer-model menu is a nested menu: Escape closes only it
+            // and leaves the panel open.
+            if (modelMenuOpen) {
+              if (event.key === 'Escape') {
+                event.stopPropagation();
+                event.preventDefault();
+                setModelMenuOpen(false);
+                modelBtnRef.current?.focus?.();
+              }
+              return;
+            }
             if (event.key === 'Escape') {
               // Esc tucks the panel away (the run keeps going; «取消» aborts).
               event.stopPropagation();
@@ -1816,7 +2266,6 @@ window.__ModuleLoader__.load({
               }
               return;
             }
-            if (event.isComposing) return;
             if (altStep) {
               event.preventDefault();
               if (typeof state.stepVersion === 'function') state.stepVersion(event.key === 'ArrowDown' ? 1 : -1);
@@ -1841,7 +2290,7 @@ window.__ModuleLoader__.load({
           };
           window.addEventListener('keydown', onKey, true);
           return () => window.removeEventListener('keydown', onKey, true);
-        }, [open, sessionId, locale]);
+        }, [open, sessionId, locale, modelMenuOpen]);
 
         // Focus management for the non-stealing dialog: when opened while
         // focus is not in an editable composer, move focus into the panel so
@@ -2262,7 +2711,26 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dpc-sr', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' },
               [liveText, snap.note?.text ?? '', copied ? t('apply.copied') : ''].filter((s) => s !== '').join(' ')),
             h('div', { className: 'dpc-head' },
-              h('span', { className: 'dpc-title' }, t('panel.title')),
+              h('div', { className: 'dpc-headmodel' },
+                h('span', { className: 'dpc-title' }, t('panel.title')),
+                h('span', { className: 'dpc-modelstatus', 'data-unavailable': fixedMissing ? 'true' : 'false' },
+                  h('button', {
+                    type: 'button', className: 'dpc-modelbtn', ref: modelBtnRef,
+                    'aria-haspopup': 'menu', 'aria-expanded': modelMenuOpen ? 'true' : 'false',
+                    'aria-controls': modelMenuOpen ? modelMenuId : undefined,
+                    'aria-label': `${modelBtnTitle} — ${t('model.menu-aria')}`, title: modelBtnTitle,
+                    disabled: !hasSession,
+                    onClick: () => {
+                      const willOpen = !modelMenuOpen;
+                      setModelMenuOpen(willOpen);
+                      if (willOpen && (modelConfig.catalogStatus === 'error' || modelConfig.catalogStatus === 'idle')) void loadModelConfig();
+                    },
+                  },
+                    h('span', { className: 'dpc-modelbtn-text' }, `${t('model.label')}：${modelStatusText}`),
+                    h('span', { 'aria-hidden': true }, '▾'),
+                  ),
+                ),
+              ),
               h('span', { className: 'dpc-sub', title: snap.model }, snap.model || ''),
               snap.busy
                 ? h(React.Fragment, null,
@@ -2271,6 +2739,23 @@ window.__ModuleLoader__.load({
                 )
                 : h('button', { type: 'button', className: 'dpc-iconbtn', onClick: () => closeRun(sessionId, { locale }), 'aria-label': t('panel.close'), title: t('panel.close') }, h(CloseIcon)),
             ),
+            modelMenuOpen
+              ? h('div', { ref: modelMenuRef }, h(OptimizerModelMenu, {
+                t, menuId: modelMenuId, labelId: undefined, model: modelState.model, catalog, status: modelState.catalogStatus,
+                currentModel: sessionModelName || (sessionModel === undefined ? '' : sessionModel.model),
+                anchor: 'panel',
+                onPick: (next) => {
+                  setModelMenuOpen(false);
+                  modelBtnRef.current?.focus?.();
+                  if ((next === null && modelState.model === null) || (next !== null && modelState.model !== null && next.provider === modelState.model.provider && next.model === modelState.model.model)) return;
+                  void saveModelConfig(next, locale, sessionId);
+                },
+                onClose: () => { setModelMenuOpen(false); modelBtnRef.current?.focus?.(); },
+              }))
+              : null,
+            fixedMissing
+              ? h('div', { key: 'model-missing', className: 'dpc-notice', 'data-tone': 'warn', role: 'status' }, t('model.unavailable'))
+              : null,
             h('div', { className: 'dpc-tabs', role: 'tablist', 'aria-label': t('panel.tabs') },
               strategies.map((strategy, index) => {
                 const candidate = snap.candidates[strategy.id];
