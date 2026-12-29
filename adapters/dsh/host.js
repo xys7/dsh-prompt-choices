@@ -39,6 +39,21 @@ function sendJson(res, status, payload) {
   }
 }
 
+/** Begin an NDJSON progressive response: one candidate per line as it settles. */
+function beginStream(res) {
+  res.writeHead(200, {
+    'content-type': 'application/x-ndjson; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'x-accel-buffering': 'no',
+  });
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+  return (event) => {
+    if (res.writableEnded) return;
+    try { res.write(`${JSON.stringify(event)}\n`); } catch { /* browser went away */ }
+  };
+}
+
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -297,9 +312,20 @@ export async function handleRequest(ctx, req, res, options = {}) {
     if (body.withContext === true && typeof body.sessionId === 'string' && body.sessionId !== '') {
       context = await readRecentTurns(ctx, body.sessionId, request.draft);
     }
+    const modelLabel = `${model.provider}/${model.model}`;
+    // Progressive mode (opt-in with `stream: true`): send one NDJSON event per
+    // candidate the moment its strategy settles, so a fast version is visible
+    // and usable while slower ones are still generating. The final `done`
+    // event carries the same complete result as the plain JSON mode, which
+    // stays the default for older clients.
+    const progressive = body.stream === true;
+    const writeEvent = progressive ? beginStream(res) : undefined;
     const result = await runOptimization({
       request: { ...request, model, ...(context && context.length > 0 ? { context } : {}) },
       signal: controller.signal,
+      ...(progressive ? {
+        onCandidate: (candidate) => writeEvent({ type: 'candidate', candidate, model: modelLabel }),
+      } : {}),
       generate: (call) => callModel(ctx, {
         system: call.system,
         user: call.user,
@@ -308,18 +334,29 @@ export async function handleRequest(ctx, req, res, options = {}) {
         maxTokens,
       }),
     });
-    sendJson(res, 200, { ok: true, ...result, model: `${model.provider}/${model.model}` });
+    if (progressive) {
+      writeEvent({ type: 'done', ok: true, ...result, model: modelLabel });
+      if (!res.writableEnded) res.end();
+    } else {
+      sendJson(res, 200, { ok: true, ...result, model: modelLabel });
+    }
   } catch (error) {
-    if (timedOut) {
-      sendJson(res, 504, { ok: false, error: { code: 'model-timeout', message: 'The model did not answer in time.' } });
-      return;
+    const mapped = timedOut
+      ? { status: 504, error: { code: 'model-timeout', message: 'The model did not answer in time.' } }
+      : error instanceof EngineError
+        ? { status: error.status || 500, error: { code: error.code, message: error.message } }
+        : { status: 502, error: classifyFailure(error) };
+    if (res.headersSent) {
+      // Progressive response already started: report the failure as the last event.
+      if (!res.writableEnded) {
+        try {
+          res.write(`${JSON.stringify({ type: 'error', ok: false, ...mapped.error })}\n`);
+          res.end();
+        } catch { /* browser went away */ }
+      }
+    } else {
+      sendJson(res, mapped.status, { ok: false, error: mapped.error });
     }
-    if (error instanceof EngineError) {
-      sendJson(res, error.status || 500, { ok: false, error: { code: error.code, message: error.message } });
-      return;
-    }
-    const failure = classifyFailure(error);
-    sendJson(res, 502, { ok: false, error: failure });
   } finally {
     clearTimeout(timer);
     res.off('close', onClose);

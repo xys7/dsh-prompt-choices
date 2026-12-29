@@ -12,7 +12,7 @@
  */
 import { STRATEGIES, STRATEGY_IDS, selectStrategies } from './strategies.js';
 import {
-  normalizeNewlines, sanitizeCandidate, checkFidelity, lengthReport,
+  normalizeNewlines, sanitizeCandidate, checkFidelity, lengthReport, extractFacts,
 } from './text.js';
 import {
   normalizeLocale, systemPromptFor, userPromptFor,
@@ -185,14 +185,51 @@ export function buildCandidate(strategy, draft, raw, meta = {}) {
   if (fidelity.missingNumbers.length > 0) warnings.push({ code: 'missing-numbers', tokens: fidelity.missingNumbers });
   if (fidelity.introduced.length > 0) warnings.push({ code: 'new-concrete-tokens', tokens: fidelity.introduced });
   if (length.inflated) warnings.push({ code: 'length-inflated', limit: length.limit });
+  // Semantic change summary for badges/UI: which concrete kinds (links, paths,
+  // file names, code, identifiers…) appear in one text but not the other.
+  // Numbers are excluded here (they are covered by the soft warning) and so
+  // are kinds whose values are prose-like (`code-block` is compared by value).
+  const semantic = semanticDiff(draft, prompt);
   return {
     ...base,
     prompt,
     ok: fidelity.ok && !meta.truncated,
     issues,
     ...(warnings.length > 0 ? { warnings } : {}),
+    ...(semantic.added.length > 0 || semantic.removed.length > 0 ? { semantic } : {}),
     ...(meta.model ? { model: meta.model } : {}),
     ...(meta.truncated ? { truncated: true } : {}),
+  };
+}
+
+/** Kinds counted in the semantic summary (concrete, non-numeric facts only). */
+const SEMANTIC_KINDS = new Set(['code', 'url', 'path', 'filename', 'version', 'variable', 'mention', 'command', 'identifier', 'code-block']);
+
+/**
+ * Concrete kinds that the rewrite added versus the draft, and kinds it
+ * removed. Purely derived from the same extractor the fidelity guard uses, so
+ * the badge and the warnings can never disagree about a value.
+ * @param {string} draft
+ * @param {string} rewrite
+ * @returns {{added: Array<{kind: string, count: number}>, removed: Array<{kind: string, count: number}>}}
+ */
+export function semanticDiff(draft, rewrite) {
+  const original = normalizeNewlines(draft);
+  const rewritten = normalizeNewlines(rewrite);
+  const draftFacts = extractFacts(original).filter((f) => SEMANTIC_KINDS.has(f.kind) && !/^[\s.,;:!?\-_=+*/\\|<>~^]+$/.test(f.value));
+  const rewriteFacts = extractFacts(rewritten).filter((f) => SEMANTIC_KINDS.has(f.kind) && !/^[\s.,;:!?\-_=+*/\\|<>~^]+$/.test(f.value));
+  const draftValues = new Set(draftFacts.map((f) => f.value));
+  const rewriteValues = new Set(rewriteFacts.map((f) => f.value));
+  const tally = (list) => {
+    const map = new Map();
+    for (const f of list) map.set(f.kind, (map.get(f.kind) || 0) + 1);
+    return [...map.entries()]
+      .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+      .map(([kind, count]) => ({ kind, count }));
+  };
+  return {
+    added: tally(rewriteFacts.filter((f) => !draftValues.has(f.value) && !original.includes(f.value))),
+    removed: tally(draftFacts.filter((f) => !rewriteValues.has(f.value) && !rewritten.includes(f.value))),
   };
 }
 

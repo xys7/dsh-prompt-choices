@@ -22,6 +22,7 @@ window.__ModuleLoader__.load({
       zh: {
         'button.label': '优化',
         'button.busy': '优化中…',
+        'button.progress': '优化中 {ready}/{total}',
         'button.aria': '把输入框中的草稿优化成多个可选版本',
         'button.title': '提示词多选：一次生成多个版本，挑一份替换输入框',
         'button.empty': '先输入一些内容',
@@ -29,6 +30,8 @@ window.__ModuleLoader__.load({
         'panel.close': '关闭',
         'panel.loading': '正在用 {model} 并行生成 {count} 个版本…',
         'panel.partial': '{ok} 个版本已就绪，{bad} 个未通过检查或生成失败。',
+        'panel.partial-stream': '已保留 {ok} 个可用版本；其余 {bad} 个未能完成。',
+        'panel.retry-one-failed': '这一版重试失败。',
         'panel.all-failed': '这次没有生成可用的版本。',
         'panel.retry-all': '重新生成',
         'panel.cancel': '取消',
@@ -41,6 +44,29 @@ window.__ModuleLoader__.load({
         'button.hidden-running': '生成在后台继续，点击重新打开优化面板',
         'panel.cancelled': '已取消本次生成，未保留结果；输入框未改动。',
         'warn.unknown': '这一版有需要核对的内容。',
+        'warn.title.missing-numbers': '数字可能被改了',
+        'warn.title.new-tokens': '多出了原稿没有的内容',
+        'warn.title.inflated': '篇幅比原稿长了很多',
+        'warn.detail.missing-numbers': '改写稿没有原样保留原稿里的这些数字。如果数量、时间或比例被改了，意思可能和你原来想的不一样：',
+        'warn.detail.new-tokens': '改写稿里出现了原稿没有提到的具体内容（路径、链接、代码、名称等），可能是模型自己补的：',
+        'warn.detail.inflated': '改写稿超过 {limit} 字，请确认没有注水或偏离原意。',
+        'warn.from-draft': '原稿里是「{text}」',
+        'warn.advice': '这只是提醒，不会阻止你使用这一版。如果这些变化正是你想要的，可以直接替换；如果不是，换一个版本或点「重新生成」。',
+        'kind.path': '路径',
+        'kind.filename': '文件名',
+        'kind.code': '代码',
+        'kind.code-block': '代码块',
+        'kind.url': '链接',
+        'kind.version': '版本号',
+        'kind.variable': '变量',
+        'kind.mention': '引用',
+        'kind.command': '命令',
+        'kind.identifier': '标识符',
+        'semantic.added': '新增：{parts}',
+        'semantic.removed': '去掉：{parts}',
+        'compare.row-draft': '原稿',
+        'panel.handoff': '草稿已发送给模型。下面的改写可继续查看、复制或重新生成；要写回新版本，可点「用这一版替换输入框」填入草稿框（不会自动发送）。',
+        'kind.label.url': '链接',
         'panel.stale-tip': '草稿已变，之前的结果可能不再对应现在的文字；点「重新生成」按当前草稿重新生成。',
         'tab.busy': '{label} · 生成中…',
         'tab.failed': '{label} · 未通过',
@@ -51,8 +77,34 @@ window.__ModuleLoader__.load({
         'strategy.structured.desc': '整理成目标、要求、交付物的紧凑任务说明，显式标出假设',
         'strategy.outcome.label': '目标导向',
         'strategy.outcome.desc': '先讲清最终要达成的结果，再补上可验证的完成标准与边界情况',
+        'view.compare': '并排对比',
         'view.changes': '改动高亮',
         'view.plain': '纯文本',
+        'compare.hint': '并排查看各版本相对原稿的差异；点列头可选中该版本。',
+        'compare.summary': '+{added} / −{removed} 字',
+        'compare.pending': '还在生成…',
+        'compare.failed': '这一版不可用。',
+        'compare.select': '点列头选中这一版',
+        'compare.column-aria': '版本对比：{label}',
+        'tab.diff-badge-aria': '相对原稿新增 {added} 字，删除 {removed} 字',
+        'panel.retry-one': '只重试这一版',
+        'toast.undo-close': '撤销收起',
+        'diff.add-sr': '新增：',
+        'diff.del-sr': '删除或替换：',
+        'panel.shortcuts': '快捷键（面板打开时）：{mod}+↑/↓ 切换版本（随时可用，输入框内也生效）· Esc 收起 · C 轮换视图、Enter 采用当前版本（需焦点不在输入框，点一下面板即可）',
+        'diff.added': '新增的文字',
+        'tab.aria-with-diff': '版本：{label}，相对原稿新增 {added} 字、删除 {removed} 字',
+        'tab.badge-add-title': '相对原稿新增 {count} 字',
+        'tab.badge-del-title': '相对原稿删除或替换 {count} 字',
+        'tab.badge-warn-title': '这一版有 {count} 项提醒，点开核对',
+        'tab.warn-badge': '需核对 {count}',
+        'live.working': '正在生成改写版本…',
+        'live.ready': '{ready}/{total} 个版本已就绪，其余仍在生成…',
+        'live.done': '{total} 个版本已生成。',
+        'compare.aria': '版本并排对比',
+        'compare.current': '当前版本',
+        'compare.keep': '点列头选中这一版',
+        'shortcuts.aria': '键盘快捷键说明',
         'view.all-ok': '已保留原稿中的具体事实（路径、标识符、数字、代码等）。',
         'view.preview-aria': '改写稿预览',
         'view.empty-failed': '这个版本没有可用的结果。',
@@ -85,8 +137,10 @@ window.__ModuleLoader__.load({
         'issue.draft-too-long': '草稿太长了（最多 {limit} 字），先分块处理。',
         'warn.new-tokens': '注意：改写稿新增了原稿中没有的具体内容，请核对：',
         'warn.missing-numbers': '注意：改写稿没有逐字保留原稿里的这些数字，请核对是否改变了原意：',
-        'warn.merged': '{count} 项需核对（点开查看）',
-        'warn.more': '还有 {count} 项未显示',
+        'warn.merged': '改写有 {count} 项提醒：{titles}（点开核对）',
+        'warn.evidence.original': '原稿里的：',
+        'warn.evidence.added': '新增的：',
+        'warn.more': '还有 {count} 处未显示',
         'warn.check': '核对：',
         'num.count': '数量',
         'num.quantity': '带单位数值',
@@ -102,6 +156,7 @@ window.__ModuleLoader__.load({
       en: {
         'button.label': 'Optimize',
         'button.busy': 'Optimizing…',
+        'button.progress': 'Optimizing {ready}/{total}',
         'button.aria': 'Turn the composer draft into several rewrites to choose from',
         'button.title': 'Prompt choices: one click gives several versions; pick one to replace the draft',
         'button.empty': 'Type something first',
@@ -109,6 +164,8 @@ window.__ModuleLoader__.load({
         'panel.close': 'Close',
         'panel.loading': 'Generating {count} versions in parallel with {model}…',
         'panel.partial': '{ok} versions ready; {bad} failed or needs attention.',
+        'panel.partial-stream': 'Kept the {ok} usable version(s); the other {bad} could not finish.',
+        'panel.retry-one-failed': 'Retrying this version failed.',
         'panel.all-failed': 'No usable version was produced this time.',
         'panel.retry-all': 'Generate again',
         'panel.cancel': 'Cancel',
@@ -121,6 +178,29 @@ window.__ModuleLoader__.load({
         'button.hidden-running': 'Generation continues in the background; click to reopen the optimization panel',
         'panel.cancelled': 'Generation cancelled; its results were discarded and the draft is untouched.',
         'warn.unknown': 'This version has something to review.',
+        'warn.title.missing-numbers': 'A number may have changed',
+        'warn.title.new-tokens': 'Content that was not in your draft',
+        'warn.title.inflated': 'Much longer than your draft',
+        'warn.detail.missing-numbers': 'The rewrite does not keep these numbers from your draft as they were. If an amount, time or ratio changed, the meaning may differ from what you intended:',
+        'warn.detail.new-tokens': 'The rewrite mentions concrete things your draft never did (paths, links, code, names…). The model may have made them up:',
+        'warn.detail.inflated': 'The rewrite is over {limit} characters. Check that it has not been padded or drifted from your intent.',
+        'warn.from-draft': 'in your draft: “{text}”',
+        'warn.advice': 'This is only a heads-up and will not stop you from using this version. If the change is what you wanted, replace the draft; if not, pick another version or click "Generate again".',
+        'kind.path': 'path',
+        'kind.filename': 'file name',
+        'kind.code': 'code',
+        'kind.code-block': 'code block',
+        'kind.url': 'link',
+        'kind.version': 'version',
+        'kind.variable': 'variable',
+        'kind.mention': 'reference',
+        'kind.command': 'command',
+        'kind.identifier': 'identifier',
+        'semantic.added': 'Added: {parts}',
+        'semantic.removed': 'Removed: {parts}',
+        'compare.row-draft': 'Draft',
+        'panel.handoff': 'The draft has been sent to the model. You can still read, copy or regenerate these versions; click "Use this version" to put one in the composer (it will not send automatically).',
+        'kind.label.url': 'link',
         'panel.stale-tip': 'The draft has changed, so earlier results may no longer match it. Click "Generate again" to rerun on the current draft.',
         'tab.busy': '{label} · working…',
         'tab.failed': '{label} · check failed',
@@ -131,8 +211,34 @@ window.__ModuleLoader__.load({
         'strategy.structured.desc': 'Turns the draft into a compact brief: goal, requirements, deliverable, explicit assumptions',
         'strategy.outcome.label': 'Outcome-first',
         'strategy.outcome.desc': 'Leads with the end state, then adds checkable done-criteria and implied edge cases',
+        'view.compare': 'Compare side by side',
         'view.changes': 'Highlight changes',
         'view.plain': 'Plain text',
+        'compare.hint': 'Compare each version against your draft side by side; click a column header to select it.',
+        'compare.summary': '+{added} / −{removed} chars',
+        'compare.pending': 'Still generating…',
+        'compare.failed': 'This version is unavailable.',
+        'compare.select': 'Click the column header to select this version',
+        'compare.column-aria': 'Version comparison: {label}',
+        'tab.diff-badge-aria': '{added} characters added and {removed} removed versus the draft',
+        'panel.retry-one': 'Retry this version only',
+        'toast.undo-close': 'Undo close',
+        'diff.add-sr': 'Added: ',
+        'diff.del-sr': 'Removed or replaced: ',
+        'panel.shortcuts': 'Shortcuts (panel open): {mod}+↑/↓ switch version (always available, even in the composer) · Esc tuck away · C cycle views, Enter use current version (focus must be outside the composer — click the panel once)',
+        'diff.added': 'Added text',
+        'tab.aria-with-diff': 'Version: {label}, {added} characters added and {removed} removed versus the draft',
+        'tab.badge-add-title': '{count} characters added versus the draft',
+        'tab.badge-del-title': '{count} characters removed or replaced versus the draft',
+        'tab.badge-warn-title': 'This version has {count} heads-up(s) — click to review',
+        'tab.warn-badge': 'Review {count}',
+        'live.working': 'Generating rewrite versions…',
+        'live.ready': '{ready}/{total} versions ready; the rest are still generating…',
+        'live.done': '{total} versions generated.',
+        'compare.aria': 'Side-by-side version comparison',
+        'compare.current': 'Current version',
+        'compare.keep': 'Click a column header to select that version',
+        'shortcuts.aria': 'Keyboard shortcuts',
         'view.all-ok': 'Every concrete fact from the draft is preserved (paths, identifiers, numbers, code…).',
         'view.preview-aria': 'Rewritten prompt preview',
         'view.empty-failed': 'This version has no usable result.',
@@ -165,7 +271,9 @@ window.__ModuleLoader__.load({
         'issue.draft-too-long': 'The draft is too long (limit {limit} characters). Split it first.',
         'warn.new-tokens': 'Heads-up: the rewrite introduced concrete tokens that were not in the draft. Check whether that was intended:',
         'warn.missing-numbers': 'Heads-up: the rewrite did not keep these numbers from the draft verbatim. Check that the meaning did not change:',
-        'warn.merged': '{count} item(s) to review (click to expand)',
+        'warn.merged': '{count} heads-up(s): {titles} (click to review)',
+        'warn.evidence.original': 'In your draft: ',
+        'warn.evidence.added': 'Added: ',
         'warn.more': '{count} more not shown',
         'warn.check': 'Check: ',
         'num.count': 'count',
@@ -230,8 +338,10 @@ window.__ModuleLoader__.load({
       '.dpc-body{flex:1 1 auto;min-height:64px;overflow-y:auto;overscroll-behavior:contain;padding:8px 10px;border-radius:8px;',
       'border:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22));background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.06));',
       'font-size:13px;line-height:1.62;white-space:pre-wrap;overflow-wrap:anywhere}',
-      '.dpc-add{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#15803d) 16%,transparent);border-radius:3px;padding:0 1px}',
-      '.dpc-del{text-decoration:line-through;color:var(--dsw-alias-label-secondary,#6b7280);opacity:.8}',
+      '.dpc-add{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#15803d) 16%,transparent);border-radius:3px;padding:0 1px;text-decoration:none;color:inherit}',
+      '.dpc-add .dpc-sym{color:var(--dsw-alias-state-success-primary,#15803d);font-weight:700;margin-right:1px}',
+      '.dpc-del{text-decoration:line-through;color:var(--dsw-alias-label-secondary,#6b7280);opacity:.85}',
+      '.dpc-del .dpc-sym{text-decoration:none;display:inline-block;font-weight:700;margin-right:1px}',
       '.dpc-foot{display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap}',
       '.dpc-grow{flex:1;min-width:0}',
       '.dpc-meta{font-size:11px;color:var(--dsw-alias-label-secondary,#6b7280);white-space:nowrap}',
@@ -249,6 +359,62 @@ window.__ModuleLoader__.load({
       '.dpc-secondary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px}',
       '.dpc-link{border:none;background:none;padding:0;color:var(--dsw-alias-link,var(--dsw-alias-state-business-primary,#4176e6));font:inherit;font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}',
       '.dpc-toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:99;padding:6px 12px;border-radius:999px;font-size:12px;background:var(--dsw-alias-toast-bg,var(--dsw-alias-bg-layer-3,#333));color:var(--dsw-alias-hovercard-label-primary,var(--dsw-alias-label-primary,#111827));border:0.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25));box-shadow:0 6px 20px rgba(0,0,0,.2);pointer-events:none}',
+      '.dpc-warning{padding:0;overflow:hidden}',
+      '.dpc-warn-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:7px 9px;border:none;background:transparent;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:pointer;line-height:1.5}',
+      '.dpc-warn-toggle:hover{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#b45309) 8%,transparent)}',
+      '.dpc-warn-toggle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:-2px;border-radius:8px}',
+      '.dpc-warn-summary{flex:1;min-width:0}',
+      '.dpc-warn-chevron{flex:none;font-size:11px;opacity:.7}',
+      '.dpc-warn-body{display:flex;flex-direction:column;gap:6px;padding:2px 9px 8px;border-top:0.5px solid color-mix(in srgb,var(--dsw-alias-state-warn-primary,#b45309) 22%,transparent)}',
+      '.dpc-warn-item{display:flex;flex-direction:column;gap:2px;padding-top:6px}',
+      '.dpc-warn-head{font-size:12px}',
+      '.dpc-warn-detail{margin:0;font-size:12px;color:var(--dsw-alias-label-secondary,#6b7280);line-height:1.55}',
+      '.dpc-warn-evidence{font-size:12px;line-height:1.75;overflow-wrap:anywhere}',
+      '.dpc-warn-prefix{color:var(--dsw-alias-label-secondary,#6b7280);margin-right:2px}',
+      '.dpc-warn-kind{color:var(--dsw-alias-label-secondary,#6b7280);font-size:11px;margin-right:3px}',
+      '.dpc-warn-more{display:inline-block;margin-left:4px;color:var(--dsw-alias-label-secondary,#6b7280);font-size:11px}',
+      '.dpc-warn-advice{margin:0;padding-top:6px;border-top:0.5px dashed color-mix(in srgb,var(--dsw-alias-state-warn-primary,#b45309) 26%,transparent);font-size:11px;color:var(--dsw-alias-label-secondary,#6b7280);line-height:1.55}',
+      '.dpc-toast{gap:6px;display:inline-flex;align-items:center;max-width:min(560px,calc(100vw - 32px));border-radius:18px;padding:7px 8px 7px 14px;pointer-events:auto;line-height:1.45}',
+      '.dpc-toast-action{flex:none;height:22px;padding:0 9px;border:none;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 18%,transparent);color:var(--dsw-alias-label-primary,#111827);font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}',
+      '.dpc-toast-action:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 30%,transparent)}',
+      '.dpc-toast-action:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:1px}',
+      '.dpc-badge{display:inline-flex;align-items:center;gap:2px;padding:0 6px;height:16px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-label-secondary,#6b7280) 12%,transparent);font-size:10px;font-weight:500;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}',
+      '.dpc-badge-add{color:var(--dsw-alias-state-success-primary,#15803d);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#15803d) 14%,transparent)}',
+      '.dpc-badge-del{color:var(--dsw-alias-label-secondary,#6b7280)}',
+      '.dpc-badge-warn{color:var(--dsw-alias-state-warn-primary,#b45309);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#b45309) 14%,transparent)}',
+      '.dpc-compare{display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;border:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:8px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.05));font-size:12px;line-height:1.6}',
+      '.dpc-crow{display:grid;grid-template-columns:minmax(96px,1fr) repeat(var(--dpc-cols,3),minmax(150px,1.25fr));gap:0;border-bottom:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.16))}',
+      '.dpc-crow:last-child{border-bottom:none}',
+      '.dpc-chead{position:sticky;top:0;z-index:1;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-card-fill,#fff));border-bottom:0.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3))}',
+      '.dpc-ccell{min-width:0;padding:6px 8px;border-right:0.5px solid var(--dsw-alias-border-l1,rgba(127,127,127,.16));overflow-wrap:anywhere}',
+      '.dpc-ccell:last-child{border-right:none}',
+      '.dpc-cdrafthead,.dpc-cdraft{position:sticky;left:0;z-index:1;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-card-fill,#fff));color:var(--dsw-alias-label-secondary,#6b7280);font-size:11px;border-right:0.5px solid var(--dsw-alias-border-l2,rgba(127,127,127,.25))}',
+      '.dpc-cdraft{white-space:pre-wrap}',
+      '.dpc-chead .dpc-cdrafthead{z-index:2}',
+      '.dpc-ccol[data-empty="true"]{background:repeating-linear-gradient(135deg,transparent,transparent 6px,rgba(127,127,127,.04) 6px,rgba(127,127,127,.04) 12px)}',
+      '.dpc-ccol[data-selected="true"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 7%,transparent)}',
+      '.dpc-ccolhead{display:flex;flex-direction:column;gap:3px;padding:0}',
+      '.dpc-colhead{display:flex;align-items:center;gap:6px;padding:4px 6px;border:none;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary,#111827);font:inherit;font-size:12px;font-weight:600;text-align:left;cursor:pointer;width:100%}',
+      '.dpc-colhead:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}',
+      '.dpc-colhead:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:0}',
+      '.dpc-colhead[aria-pressed="true"]{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 14%,transparent)}',
+      '.dpc-coltitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '.dpc-colsemantic{display:flex;flex-wrap:wrap;gap:3px;padding:0 4px 4px}',
+      '.dpc-badge-current{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#4176e6) 16%,transparent);color:var(--dsw-alias-state-business-primary,#4176e6);font-weight:600}',
+      '.dpc-colbody{padding:2px 4px;font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}',
+      '.dpc-colbody[data-state="pending"]{color:var(--dsw-alias-label-secondary,#6b7280)}',
+      '.dpc-colbody[data-state="bad"]{color:var(--dsw-alias-state-warn-primary,#b45309)}',
+      '.dpc-paraphrase{white-space:pre-wrap}',
+      '.dpc-badge-semantic{font-weight:500;letter-spacing:0}',
+      '.dpc-handoff{display:flex;flex-direction:column;gap:4px}',
+      '.dpc-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}',
+      '.dpc-panel:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4176e6);outline-offset:2px}',
+      '.dpc-warn-strip{display:flex;flex-direction:column;gap:4px}',
+      '.dpc-retry{flex:none;margin-top:4px;align-self:flex-start}',
+      '.dpc-error-body{display:flex;flex-direction:column;gap:6px;align-items:flex-start}',
+      '.dpc-tab .dpc-badge{height:15px;padding:0 4px;font-size:9px}',
+      '.dpc-tab[data-diff="same"] .dpc-dot{background:var(--dsw-alias-label-secondary,#888);opacity:.6}',
+      '.dpc-btn-progress{font-variant-numeric:tabular-nums}',
     ].join('');
 
     // DSH's editor turns every newline in setDraft into its own paragraph, and
@@ -321,6 +487,17 @@ window.__ModuleLoader__.load({
       return merged;
     }
 
+    /** Character counts of added / removed text relative to the draft. */
+    function diffSummary(before, after) {
+      let added = 0, removed = 0;
+      for (const op of diffTokens(before, after)) {
+        const chars = Array.from(op.text).length;
+        if (op.type === 'add') added += chars;
+        else if (op.type === 'del') removed += chars;
+      }
+      return { added, removed };
+    }
+
     // ------------------------------------------------------------- state
     /**
      * The button and the panel are separate slot entries. DSH remounts both
@@ -345,6 +522,8 @@ window.__ModuleLoader__.load({
       phase: 'idle',        // idle | running | done
       hidden: false,        // panel tucked away by send / close; results still kept
       sent: false,          // this run's draft was sent as a message
+      closedBy: null,       // null | 'manual' | 'send' — how the panel was tucked away (for undo-close)
+      handoff: false,       // panel reopened while its owner had already sent or was submitting
       startedAt: 0,         // wall-clock stamp of the run (ties a response to its run)
       finishedAt: 0,
       baseDraft: '',
@@ -352,15 +531,32 @@ window.__ModuleLoader__.load({
       origin: null,         // { text, references, command? } snapshot the run was started from
       adopted: null,        // { before: DraftSnapshot, strategy, prevDraft, draftAtAdopt }
       selected: null,       // strategy id
+      focused: null,        // strategy id the user explicitly looked at; auto-pick only until set
       strategies: [],       // [{ id, label, description }]
       candidates: {},       // id -> candidate | { pending: true }
       model: '',
       route: null,          // { provider, model, reasoningEffort? } used for this run
       note: null,           // { tone: 'ok' | 'warn' | 'info', text }
+      lang: 'zh',           // locale used for this run's notes (also for single retries)
       busy: false,
+      streaming: false,     // host is sending candidates one by one (NDJSON)
+      retrying: {},         // strategy id -> true while a single-version retry is in flight
+      retried: {},          // strategy id -> true when a single-version retry produced its usable result
+      retryControllers: {}, // strategy id -> AbortController of an in-flight single retry
       requestId: 0,
       controller: null,
     });
+
+    /** What each candidate contributes to a run's settled state, derived purely from the record. */
+    function settleOf(strategies, candidates) {
+      const settled = strategies.map((item) => candidates[item.id]).filter((c) => c !== undefined && c.pending !== true);
+      const oks = settled.filter((c) => c.ok === true);
+      const firstOk = strategies.find((item) => candidates[item.id]?.ok === true)?.id
+        ?? strategies.find((item) => candidates[item.id] !== undefined && candidates[item.id].pending !== true)?.id
+        ?? strategies.find((item) => candidates[item.id] !== undefined)?.id
+        ?? null;
+      return { settled: settled.length, okCount: oks.length, firstOk };
+    }
     /** How many resting (non-running) session records are kept; oldest go first. */
     const MAX_RESTING_RUNS = 8;
     // Runs are deliberately NOT torn down on unmount: DSH remounts the
@@ -369,10 +565,11 @@ window.__ModuleLoader__.load({
     // capped instead: running sessions are never evicted; resting ones are
     // dropped oldest-first once more than MAX_RESTING_RUNS exist, and a
     // session that leaves DSH's session list is dropped immediately.
-    const store = { runs: new Map(), listeners: new Set(), toasts: new Map() };
+    const store = { runs: new Map(), listeners: new Set(), toasts: new Map(), toastTimers: new Map() };
 
     function isLiveRun(run) {
-      return run.busy || run.controller !== null;
+      return run.busy || run.controller !== null || run.streaming === true
+        || Object.keys(run.retrying ?? {}).length > 0;
     }
     function notify() {
       for (const listener of [...store.listeners]) listener();
@@ -410,11 +607,16 @@ window.__ModuleLoader__.load({
         if (run.controller !== null) {
           try { run.controller.abort(); } catch { /* ignore */ }
         }
+        for (const retry of Object.values(run.retryControllers ?? {})) {
+          try { retry.abort(); } catch { /* ignore */ }
+        }
         store.runs.delete(sessionId);
       }
       const toast = store.toasts.get(sessionId);
       if (toast !== undefined) {
-        window.clearTimeout(toast.timer);
+        const timer = store.toastTimers.get(sessionId);
+        if (timer !== undefined) window.clearTimeout(timer);
+        store.toastTimers.delete(sessionId);
         store.toasts.delete(sessionId);
       }
       if (run !== undefined || toast !== undefined) notify();
@@ -444,28 +646,69 @@ window.__ModuleLoader__.load({
       const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
       return id === null ? null : (store.toasts.get(id)?.text ?? null);
     }
+    /**
+     * Full toast entry: { text, action, onAction } where `action` is the label
+     * of an undo/reopen button (null for a plain hint). Returns the STORE's own
+     * frozen entry object — never a fresh copy — because `useToast` hands it to
+     * React.useSyncExternalStore, which requires getSnapshot() to return the
+     * same reference until the store actually changes. A new object per call
+     * makes React re-render forever and finally throw ("Maximum update depth
+     * exceeded"), which unmounts the whole toolbar entry (the Optimize button
+     * vanishes until the session is re-opened).
+     */
+    function toastEntryOf(sessionId) {
+      const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
+      if (id === null) return null;
+      const entry = store.toasts.get(id);
+      return entry === undefined ? null : entry;
+    }
+    /** Run a toast's action button, then dismiss the toast. */
+    function runToastAction(sessionId) {
+      const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
+      if (id === null) return;
+      const entry = store.toasts.get(id);
+      if (entry === undefined) return;
+      const action = entry.onAction;
+      clearToast(id);
+      if (typeof action === 'function') {
+        try { action(); } catch (error) { console.error('[prompt-choices] toast action failed:', error); }
+      }
+    }
     function clearToast(sessionId) {
       const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
       if (id === null) return;
       const toast = store.toasts.get(id);
       if (toast === undefined) return;
-      window.clearTimeout(toast.timer);
+      const timer = store.toastTimers.get(id);
+      if (timer !== undefined) window.clearTimeout(timer);
+      store.toastTimers.delete(id);
       store.toasts.delete(id);
       notify();
     }
-    function showToast(sessionId, text) {
+    function showToast(sessionId, text, options = {}) {
       const id = typeof sessionId === 'string' && sessionId !== '' ? sessionId : null;
       if (id === null) return;
-      const previous = store.toasts.get(id);
-      if (previous !== undefined) window.clearTimeout(previous.timer);
+      const previousTimer = store.toastTimers.get(id);
+      if (previousTimer !== undefined) window.clearTimeout(previousTimer);
+      store.toastTimers.delete(id);
+      // An actionable toast ("Reopen" / "Undo") stays a little longer so the
+      // button can actually be reached; plain hints keep the short lifetime.
+      const lifetime = typeof options.action === 'string' && options.action !== '' ? 6000 : 3200;
+      // One immutable snapshot object per toast: its identity is what tells
+      // React whether anything changed. Mutable bookkeeping (timer) lives beside it.
+      const entry = Object.freeze({
+        text,
+        action: typeof options.action === 'string' && options.action !== '' ? options.action : null,
+        onAction: typeof options.onAction === 'function' ? options.onAction : null,
+      });
       const timer = window.setTimeout(() => {
-        const current = store.toasts.get(id);
-        if (current !== undefined && current.timer === timer) {
+        if (store.toasts.get(id) === entry) {
           store.toasts.delete(id);
           notify();
         }
-      }, 3200);
-      store.toasts.set(id, { text, timer });
+      }, lifetime);
+      store.toasts.set(id, entry);
+      store.toastTimers.set(id, timer);
       notify();
     }
     function useRun(sessionId) {
@@ -481,7 +724,7 @@ window.__ModuleLoader__.load({
         store.listeners.add(listener);
         return () => { store.listeners.delete(listener); };
       }, []);
-      const getSnapshot = React.useCallback(() => toastOf(sessionId), [sessionId]);
+      const getSnapshot = React.useCallback(() => toastEntryOf(sessionId), [sessionId]);
       return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
     }
 
@@ -509,6 +752,24 @@ window.__ModuleLoader__.load({
 
     function strategyLabel(t, id) {
       return t(`strategy.${id}.label`);
+    }
+    /**
+     * Name of the Alt modifier as printed on this platform's keyboard:
+     * "Option" on macOS, "Alt" on Windows/Linux. Only the hint text differs —
+     * the handler checks `event.altKey`, which is the same flag for both keys.
+     * Pure and defensive: an absent/odd navigator simply falls back to "Alt".
+     * @param {string} [userAgent] injectable for tests
+     */
+    function modifierLabel(userAgent) {
+      let platform = '';
+      try {
+        const nav = typeof navigator !== 'undefined' ? navigator : undefined;
+        const ua = typeof userAgent === 'string' ? userAgent
+          : (typeof nav?.userAgent === 'string' ? nav.userAgent
+            : (typeof nav?.platform === 'string' ? nav.platform : ''));
+        platform = `${ua} ${typeof nav?.platform === 'string' ? nav.platform : ''}`;
+      } catch { platform = ''; }
+      return /Mac|iPhone|iPad|iPod/i.test(platform) ? 'Option' : 'Alt';
     }
 
     // ------------------------------------------------------- draft helpers
@@ -568,7 +829,14 @@ window.__ModuleLoader__.load({
     }
 
     // --------------------------------------------------------------- requests
-    async function requestVersions(payload, signal) {
+    /**
+     * POST the optimize request. When the host answers progressively (NDJSON
+     * over a streamed body), each `candidate` event is reported to
+     * `onCandidate` as soon as its strategy settles, and the final `done`
+     * event resolves the call with the complete result. A plain JSON response
+     * (older host, tests) still works unchanged.
+     */
+    async function requestVersions(payload, signal, onCandidate) {
       let response;
       try {
         response = await fetch(ENDPOINT, {
@@ -585,21 +853,147 @@ window.__ModuleLoader__.load({
       if (response.status === 401 || response.status === 403) {
         throw Object.assign(new Error('rejected'), { code: 'untrusted' });
       }
+      const contentType = typeof response.headers?.get === 'function' ? (response.headers.get('content-type') ?? '') : '';
+      const reader = response.body && typeof response.body.getReader === 'function' ? response.body.getReader() : null;
+      const done = (body) => {
+        if (body === undefined || body === null || typeof body !== 'object') {
+          throw Object.assign(new Error(`http ${response.status}`), { code: response.status === 504 ? 'timeout' : 'model-failed' });
+        }
+        if (body.ok !== true) {
+          const err = body.error || {};
+          throw Object.assign(new Error(err.message || 'failed'), { code: err.code || 'model-failed', status: response.status });
+        }
+        return body;
+      };
+      // Progressive mode only when the host says it is sending NDJSON. Plain
+      // JSON responses also expose a ReadableStream in a real browser, so the
+      // content type — not the presence of a body reader — decides.
+      if (reader !== null && /application\/x-ndjson/i.test(contentType)) {
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let final = null;
+        let raw = '';
+        let broken = null;
+        const handleEvent = (event) => {
+          if (event === null || typeof event !== 'object') return;
+          if (event.type === 'candidate' && event.candidate !== null && typeof event.candidate === 'object') {
+            if (typeof onCandidate === 'function') {
+              try { onCandidate(event.candidate, event.model); } catch { /* observer must not break the stream */ }
+            }
+          } else if (event.type === 'done') {
+            final = event;
+          } else if (event.type === 'error') {
+            throw Object.assign(new Error(event.message || 'failed'), { code: event.code || 'model-failed' });
+          }
+        };
+        const handleLine = (line) => {
+          const trimmed = line.trim();
+          if (trimmed === '') return;
+          let event;
+          try { event = JSON.parse(trimmed); } catch { return; }
+          try { handleEvent(event); } catch (error) { if (broken === null) broken = error; }
+        };
+        try {
+          for (;;) {
+            const { value, done: finished } = await reader.read();
+            if (finished) break;
+            const text = typeof value === 'string' ? value : decoder.decode(value, { stream: true });
+            buffer += text;
+            let at;
+            while ((at = buffer.indexOf('\n')) >= 0) {
+              raw += buffer.slice(0, at) + '\n';
+              handleLine(buffer.slice(0, at));
+              buffer = buffer.slice(at + 1);
+              if (broken !== null) break;
+            }
+            // A server-sent `error` event ends this response now: do not wait for more bytes.
+            if (broken !== null) break;
+          }
+          if (broken === null && buffer.trim() !== '') { raw += buffer; handleLine(buffer); }
+          if (broken !== null) throw broken;
+        } catch (error) {
+          if (error?.name === 'AbortError' || signal?.aborted) throw Object.assign(new Error('aborted'), { code: 'aborted' });
+          if (typeof error?.code === 'string') throw error;
+          throw Object.assign(new Error('network'), { code: 'network' });
+        }
+        if (broken !== null && final === null) throw broken;
+        if (final !== null) return done(final);
+        // No NDJSON `done` event was seen. Some proxies strip the streaming
+        // content type; if the whole body is one plain JSON result, accept it.
+        let whole;
+        try { whole = JSON.parse(raw.trim()); } catch { whole = undefined; }
+        if (whole !== undefined && whole !== null && typeof whole === 'object' && !whole.type && (whole.ok !== undefined || Array.isArray(whole.candidates))) {
+          return done(whole);
+        }
+        throw Object.assign(new Error('failed'), { code: 'model-failed' });
+      }
+      // Plain JSON response (host without progressive mode, or a pre-stream host).
+      // If a proxy stripped the content type from an NDJSON response, the
+      // whole-body JSON parse fails; fall back to line-by-line events then.
+      let rawText = null;
+      if (reader !== null) {
+        try {
+          rawText = await readAllText(reader, signal);
+        } catch (error) {
+          if (error?.name === 'AbortError' || signal?.aborted) throw Object.assign(new Error('aborted'), { code: 'aborted' });
+          throw Object.assign(new Error('network'), { code: 'network' });
+        }
+      } else if (typeof response.text === 'function') {
+        try { rawText = await response.text(); } catch { rawText = null; }
+      }
       let body;
-      try { body = await response.json(); } catch { body = undefined; }
-      if (body === undefined) {
-        throw Object.assign(new Error(`http ${response.status}`), { code: response.status === 504 ? 'timeout' : 'model-failed' });
+      if (rawText !== null) {
+        try { body = JSON.parse(rawText); } catch { body = undefined; }
+      } else {
+        // Minimal Response stand-ins without a body reader/text (older fakes):
+        // use the parsed JSON directly.
+        try { body = await response.json(); } catch { body = undefined; }
+        if (body === undefined || body === null || typeof body !== 'object') return done(undefined);
+        return done(body);
       }
-      if (body.ok !== true) {
-        const err = body.error || {};
-        throw Object.assign(new Error(err.message || 'failed'), { code: err.code || 'model-failed', status: response.status });
+      if (body === undefined || body === null || typeof body !== 'object') {
+        // Not a single JSON document: maybe newline-delimited events without the header.
+        let final = null;
+        let sawEvent = false;
+        for (const line of String(rawText).split('\n')) {
+          const trimmed = line.trim();
+          if (trimmed === '') continue;
+          let event;
+          try { event = JSON.parse(trimmed); } catch { continue; }
+          if (event === null || typeof event !== 'object' || typeof event.type !== 'string') continue;
+          sawEvent = true;
+          if (event.type === 'candidate' && event.candidate !== null && typeof event.candidate === 'object') {
+            if (typeof onCandidate === 'function') {
+              try { onCandidate(event.candidate, event.model); } catch { /* observer must not break the response */ }
+            }
+          } else if (event.type === 'done') final = event;
+          else if (event.type === 'error') throw Object.assign(new Error(event.message || 'failed'), { code: event.code || 'model-failed' });
+        }
+        if (final !== null) return done(final);
+        if (sawEvent) throw Object.assign(new Error('failed'), { code: 'model-failed' });
+        return done(undefined);
       }
-      return body;
+      return done(body);
+    }
+    /** Read a plain-text/JSON response body to completion (browser streams, or test fakes). */
+    async function readAllText(reader, signal) {
+      const decoder = new TextDecoder();
+      let text = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError', code: 'aborted' });
+        text += typeof value === 'string' ? value : decoder.decode(value, { stream: true });
+      }
+      return text;
     }
     function issueKeyFor(code) {
+      // The host uses a few wire codes that differ from the UI keys.
+      const alias = code === 'model-timeout' ? 'timeout' : code;
       const known = ['model-failed', 'rate-limited', 'model-not-authorized', 'quota-exhausted', 'context-too-long',
-        'model-unavailable', 'no-adapter', 'timeout', 'network', 'untrusted', 'draft-too-long'];
-      return known.includes(code) ? `issue.${code}` : 'issue.model-failed';
+        'model-unavailable', 'no-adapter', 'timeout', 'network', 'untrusted', 'draft-too-long', 'payload-too-large'];
+      if (alias === 'payload-too-large') return 'issue.draft-too-long';
+      return known.includes(alias) ? `issue.${alias}` : 'issue.model-failed';
     }
     function failureMessage(t, code, detail) {
       const base = t(issueKeyFor(code));
@@ -623,58 +1017,235 @@ window.__ModuleLoader__.load({
       const controller = new AbortController();
       const requestId = recordFor(sessionId).requestId + 1;
       const startedAt = Date.now();
+      const lang = isEnglish(locale) ? 'en' : 'zh';
       const t = (key, params) => translate(locale, key, params);
       emit(sessionId, {
         requestId, phase: 'running', busy: true, controller,
-        hidden: false, sent: false, startedAt, finishedAt: 0,
-        baseDraft: draft, baseRev: rev, origin: origin ?? null, adopted: null, selected: null, note: null,
+        hidden: false, sent: false, closedBy: null, handoff: false, startedAt, finishedAt: 0,
+        baseDraft: draft, baseRev: rev, origin: origin ?? null, adopted: null,
+        selected: strategies[0]?.id ?? null, focused: null, note: null,
         strategies, candidates: Object.fromEntries(strategies.map((item) => [item.id, { pending: true }])),
         model: model ? `${model.provider}/${model.model}` : '',
         route: model || null,
+        lang, streaming: false, retrying: {}, retried: {}, retryControllers: {},
       });
       try {
         const body = await requestVersions({
           action: 'optimize',
           draft,
-          locale: isEnglish(locale) ? 'en' : 'zh',
+          locale: lang,
           strategies: strategies.map((item) => item.id),
+          stream: true,
           ...(model ? { model } : {}),
           ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId, withContext: true } : {}),
-        }, controller.signal);
+        }, controller.signal, (candidate, eventModel) => {
+          // Progressive mode: one strategy just settled. Show it immediately
+          // while the remaining strategies are still generating.
+          const now = recordFor(sessionId);
+          if (now.requestId !== requestId || now.startedAt !== startedAt) return;
+          if (typeof candidate.id !== 'string' || now.candidates[candidate.id] === undefined) return;
+          // Ignore duplicates / late events for a strategy that already settled.
+          const existing = now.candidates[candidate.id];
+          if (existing !== undefined && existing.pending !== true && existing !== candidate) return;
+          const nextCandidates = { ...now.candidates, [candidate.id]: candidate };
+          const settle = settleOf(now.strategies, nextCandidates);
+          const patch = {
+            candidates: nextCandidates,
+            streaming: true,
+            model: typeof eventModel === 'string' && eventModel !== '' ? eventModel : now.model,
+          };
+          // Progressive display: when the user has not explicitly chosen a
+          // version yet, show the first usable result as soon as it arrives;
+          // never override an explicit choice. A failed arrival replaces an
+          // unchanged placeholder only while there is no usable version yet.
+          if (now.focused === null && candidate.ok === true && now.candidates[now.selected]?.ok !== true) {
+            patch.selected = candidate.id;
+          } else if (now.selected === null) {
+            patch.selected = candidate.id;
+          }
+          emit(sessionId, patch);
+        });
         {
           const now = recordFor(sessionId);
           // Belt-and-braces besides requestId: a reply belongs to this run
           // only if the record still carries the same startedAt stamp.
           if (now.requestId !== requestId || now.startedAt !== startedAt) return;
         }
+        const current = recordFor(sessionId);
         const nextCandidates = {};
-        let okCount = 0;
         for (const candidate of Array.isArray(body.candidates) ? body.candidates : []) {
           nextCandidates[candidate.id] = candidate;
-          if (candidate.ok === true) okCount += 1;
         }
-        const bad = strategies.length - okCount;
-        const firstOk = strategies.find((item) => nextCandidates[item.id]?.ok === true)?.id
-          ?? strategies.find((item) => nextCandidates[item.id] !== undefined)?.id ?? null;
+        // Keep candidates a progressive event already delivered if the final
+        // batch omitted one, and keep a single-version retry's usable result
+        // if the original batch still carries that strategy's old failure.
+        for (const strategy of strategies) {
+          const delivered = current.candidates[strategy.id];
+          if (delivered === undefined) continue;
+          if (nextCandidates[strategy.id] === undefined) nextCandidates[strategy.id] = delivered;
+          else if (current.retried[strategy.id] === true && delivered.ok === true && nextCandidates[strategy.id]?.ok !== true) {
+            nextCandidates[strategy.id] = delivered;
+          }
+        }
         // The run is still wanted even if the user sent something or closed the
         // panel while it was in flight: keep its results and leave the panel's
         // visibility exactly as the user left it (hidden stays hidden).
-        const current = recordFor(sessionId);
+        const settle = settleOf(strategies, nextCandidates);
+        // Preserve an explicit pick if it is still valid, then a currently
+        // usable automatic pick, otherwise fall back to the first usable one.
+        const keepSelected = current.focused !== null && nextCandidates[current.focused] !== undefined
+          ? current.focused
+          : current.selected !== null && nextCandidates[current.selected]?.ok === true
+            ? current.selected : settle.firstOk;
+        // A single-version retry may still be in flight when the original
+        // batch settles: keep it tracked so the run stays live until it ends.
+        const leftRetrying = current.retrying ?? {};
+        const leftControllers = current.retryControllers ?? {};
+        const stillRetrying = Object.keys(leftControllers).length > 0;
         emit(sessionId, {
-          requestId, phase: 'done', busy: false, controller: null, finishedAt: Date.now(),
-          candidates: nextCandidates, selected: firstOk,
+          requestId, phase: stillRetrying ? 'running' : 'done', busy: stillRetrying, controller: null,
+          finishedAt: stillRetrying ? 0 : Date.now(), streaming: false,
+          retrying: stillRetrying ? leftRetrying : {}, retryControllers: stillRetrying ? leftControllers : {},
+          candidates: nextCandidates, selected: keepSelected,
           model: typeof body.model === 'string' ? body.model : current.model,
-          note: okCount === 0 ? { tone: 'warn', text: t('panel.all-failed') }
-            : bad > 0 ? { tone: 'warn', text: t('panel.partial', { ok: okCount, bad }) } : null,
+          // A partial or total failure is reported in `note`; each failed
+          // version additionally offers its own single-version retry.
+          note: settle.okCount === strategies.length ? null
+            : settle.okCount === 0 ? { tone: 'warn', text: t('panel.all-failed') }
+              : { tone: 'warn', text: t('panel.partial', { ok: settle.okCount, bad: strategies.length - settle.okCount }) },
         });
       } catch (error) {
         const now = recordFor(sessionId);
         if (now.requestId !== requestId || now.startedAt !== startedAt) return;
         if (controller.signal.aborted) return; // user cancelled or the session was dropped; cancelRun settled it
         const code = error?.code || 'model-failed';
+        // If progressive events already produced usable candidates, keep them
+        // and report the failure as a partial problem instead of wiping them.
+        const partial = now.candidates;
+        const usable = Object.values(partial).filter((c) => c !== undefined && c.pending !== true && c.ok === true);
+        // Strategies that had not settled when the stream broke become
+        // retryable failures instead of staying "generating" forever.
+        const brokenCandidates = { ...partial };
+        let failedStrategies = 0;
+        for (const item of strategies) {
+          const current = partial[item.id];
+          if (current === undefined || current.pending === true) {
+            failedStrategies += 1;
+            brokenCandidates[item.id] = {
+              id: item.id, label: item.label, description: item.description, prompt: '', ok: false,
+              issues: [{ code, severity: 'error', message: error?.message }],
+            };
+          }
+        }
+        if (usable.length > 0) {
+          const leftControllers = now.retryControllers ?? {};
+          const stillRetrying = Object.keys(leftControllers).length > 0;
+          emit(sessionId, {
+            requestId, phase: stillRetrying ? 'running' : 'done', busy: stillRetrying, controller: null,
+            finishedAt: stillRetrying ? 0 : Date.now(), streaming: false,
+            retrying: stillRetrying ? (now.retrying ?? {}) : {}, retryControllers: stillRetrying ? leftControllers : {},
+            candidates: brokenCandidates, selected: now.selected ?? settleOf(strategies, brokenCandidates).firstOk,
+            note: { tone: 'warn', text: `${failureMessage(t, code, error?.message)} ${t('panel.partial-stream', { ok: usable.length, bad: failedStrategies })}` },
+          });
+          return;
+        }
         emit(sessionId, {
-          requestId, phase: 'done', busy: false, controller: null, finishedAt: Date.now(), candidates: {}, selected: null,
+          requestId, phase: 'done', busy: false, controller: null, finishedAt: Date.now(), streaming: false, retrying: {}, retryControllers: {}, candidates: {}, selected: null,
           note: { tone: 'warn', text: failureMessage(t, code, error?.message) },
+        });
+      }
+    }
+
+    /**
+     * Retry ONE failed strategy without touching the other candidates or the
+     * rest of the record. Used by the "retry this version" action shown on a
+     * failed tab/candidate; the request carries the same draft, strategy and
+     * route the run used, and only that strategy id.
+     */
+    async function retryCandidate(sessionId, strategyId) {
+      const snap = recordFor(sessionId);
+      if (typeof sessionId !== 'string' || sessionId === '') return;
+      if (snap.phase !== 'done' && snap.phase !== 'running') return;
+      if (snap.retrying[strategyId] === true) return;
+      const strategy = snap.strategies.find((item) => item.id === strategyId);
+      if (strategy === undefined) return;
+      const existing = snap.candidates[strategyId];
+      if (existing !== undefined && existing.pending !== true && existing.ok === true) return; // already usable
+      const controller = new AbortController();
+      const requestId = snap.requestId;
+      const startedAt = snap.startedAt;
+      const lang = snap.lang === 'en' ? 'en' : 'zh';
+      const t = (key, params) => translate(lang, key, params);
+      emit(sessionId, {
+        phase: 'running', busy: true,
+        retrying: { ...snap.retrying, [strategyId]: true },
+        retryControllers: { ...(snap.retryControllers ?? {}), [strategyId]: controller },
+        candidates: { ...snap.candidates, [strategyId]: { pending: true } },
+      });
+      try {
+        const body = await requestVersions({
+          action: 'optimize',
+          draft: snap.baseDraft,
+          locale: lang,
+          strategies: [strategyId],
+          ...(snap.route ? { model: snap.route } : {}),
+          ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId, withContext: true } : {}),
+        }, controller.signal);
+        const now = recordFor(sessionId);
+        if (now.requestId !== requestId || now.startedAt !== startedAt) return;
+        const fresh = Array.isArray(body.candidates)
+          ? body.candidates.find((c) => c !== null && typeof c === 'object' && c.id === strategyId)
+          : undefined;
+        if (fresh === undefined) throw Object.assign(new Error('failed'), { code: 'model-failed' });
+        const nextCandidates = { ...now.candidates, [strategyId]: fresh };
+        const nextRetrying = { ...now.retrying };
+        delete nextRetrying[strategyId];
+        const nextControllers = { ...(now.retryControllers ?? {}) };
+        delete nextControllers[strategyId];
+        // `busy` was set by this retry itself: the original run is still live
+        // only while its own controller exists or it is streaming.
+        const live = now.controller !== null || now.streaming === true || Object.keys(nextRetrying).length > 0;
+        const settle = settleOf(now.strategies, nextCandidates);
+        // A newly usable version becomes the preview if the user has not made
+        // an explicit choice yet, or their chosen version is still unusable.
+        const chosen = now.selected;
+        const chosenUsable = chosen !== null && nextCandidates[chosen]?.ok === true;
+        // Preview switches to the retried version only when the user has not
+        // explicitly picked one and nothing usable is selected yet.
+        const selected = fresh.ok === true && now.focused === null && !chosenUsable ? strategyId : chosen;
+        emit(sessionId, {
+          requestId, candidates: nextCandidates, selected, retrying: nextRetrying, retryControllers: nextControllers,
+          retried: fresh.ok === true ? { ...(now.retried ?? {}), [strategyId]: true } : (now.retried ?? {}),
+          phase: live ? 'running' : 'done',
+          busy: live, controller: live ? now.controller : null,
+          ...(live ? {} : { finishedAt: Date.now() }),
+          note: settle.okCount === now.strategies.length ? null
+            : settle.okCount === 0 ? { tone: 'warn', text: t('panel.all-failed') }
+              : { tone: 'warn', text: t('panel.partial', { ok: settle.okCount, bad: now.strategies.length - settle.okCount }) },
+        });
+      } catch (error) {
+        const now = recordFor(sessionId);
+        if (now.requestId !== requestId || now.startedAt !== startedAt) return;
+        if (controller.signal.aborted) return; // explicit cancel already reset the record
+        const nextRetrying = { ...now.retrying };
+        delete nextRetrying[strategyId];
+        const nextControllers = { ...(now.retryControllers ?? {}) };
+        delete nextControllers[strategyId];
+        const code = error?.code || 'model-failed';
+        const failed = {
+          id: strategyId,
+          label: strategy.label,
+          description: strategy.description,
+          prompt: '',
+          ok: false,
+          issues: [{ code, severity: 'error', message: error?.message }],
+        };
+        const nextCandidates = { ...now.candidates, [strategyId]: failed };
+        const live = now.controller !== null || now.streaming === true || Object.keys(nextRetrying).length > 0;
+        emit(sessionId, {
+          requestId, candidates: nextCandidates, retrying: nextRetrying, retryControllers: nextControllers,
+          phase: live ? 'running' : 'done',
+          note: { tone: 'warn', text: `${t('panel.retry-one-failed')} ${failureMessage(t, code, error?.message)}` },
         });
       }
     }
@@ -685,6 +1256,9 @@ window.__ModuleLoader__.load({
       if (snap.phase !== 'running' || snap.busy !== true) return;
       if (snap.controller !== null) {
         try { snap.controller.abort(); } catch { /* ignore */ }
+      }
+      for (const retry of Object.values(snap.retryControllers ?? {})) {
+        try { retry.abort(); } catch { /* ignore */ }
       }
       // An explicit cancel abandons this run: back to idle (nothing to
       // reopen, nothing kept). The bumped requestId makes the aborted fetch's
@@ -704,9 +1278,16 @@ window.__ModuleLoader__.load({
       const snap = recordFor(sessionId);
       if (snap.phase !== 'running' && snap.phase !== 'done') return;
       if (snap.hidden === true) return;
-      emit(sessionId, { hidden: true, sent: options.sent === true });
+      // Remember HOW the panel was closed so the toast can act as a genuine
+      // undo: manual tuck-away (X / Esc / toolbar toggle) vs. auto-close after
+      // a confirmed send. `sent` keeps its original meaning for the composer.
+      emit(sessionId, { hidden: true, sent: options.sent === true, closedBy: options.sent === true ? 'send' : 'manual' });
       if (typeof options.locale === 'string') {
-        showToast(sessionId, translate(options.locale, snap.phase === 'running' ? 'panel.closed-running' : 'panel.closed-results', undefined));
+        const t = (key) => translate(options.locale, key, undefined);
+        showToast(sessionId, t(snap.phase === 'running' ? 'panel.closed-running' : 'panel.closed-results'), {
+          action: t('toast.undo-close'),
+          onAction: () => undoClose(sessionId),
+        });
       }
     }
 
@@ -714,7 +1295,21 @@ window.__ModuleLoader__.load({
     function reopenRun(sessionId) {
       const snap = recordFor(sessionId);
       if ((snap.phase !== 'done' && snap.phase !== 'running') || snap.hidden !== true) return;
-      emit(sessionId, { hidden: false, sent: false });
+      // `sent` is deliberately kept: a reopened panel still knows the empty
+      // composer is the result of a successful send, not a lost draft.
+      emit(sessionId, { hidden: false, closedBy: null });
+    }
+
+    /**
+     * UNDO of a tuck-away: reopen the same panel exactly as it was closed
+     * (manual close or auto-close after send), without aborting, re-requesting
+     * or touching the composer. If the run was explicitly cancelled there is
+     * nothing to undo (the record is idle), so this is a no-op.
+     */
+    function undoClose(sessionId) {
+      const snap = recordFor(sessionId);
+      if ((snap.phase !== 'done' && snap.phase !== 'running') || snap.hidden !== true) return;
+      reopenRun(sessionId);
     }
 
     /** DSH's submit phases: the editor is frozen while a message/command is being sent. */
@@ -726,40 +1321,102 @@ window.__ModuleLoader__.load({
      * Follow DSH's submit phases for the displayed session and report only a
      * CONFIRMED successful send. DSH freezes the composer through `sending`
      * (or adjudicating -> submitting for slash commands), and on success it
-     * commits the draft: the editor is cleared, or only a typed-during-flight
-     * tail is kept. A refused or failed submit also returns to `plain`, but
-     * the draft is retained unchanged. Merely clearing the composer by hand
-     * (deleting the text) never passes through a frozen phase, so it is not
-     * mistaken for a send. An empty sent draft (attachment-only send) leaves
-     * no observable committed text and is deliberately not reported.
+     * commits the draft: the editor clears what was sent, and a tail typed
+     * during flight is kept (the draft still differs from the sent snapshot);
+     * slash commands clear the command line (an argument tail survives).
+     * A refused or failed submit also returns to `plain`, but the draft is
+     * retained unchanged. Merely clearing the composer by hand never passes
+     * through a frozen phase, so it is not mistaken for a send. An empty sent
+     * draft (attachment-only send) is covered by accepted-submission echoes
+     * on the optional session snapshot (see below).
      */
     function createSubmitWatch() {
       let lastPhase = 'plain';
       let frozenDraft = null;
-      const observe = function observe(phase, draft) {
+      /** The draft captured when the panel was mounted while a send/command was already in flight. */
+      let mountedDraft = null;
+      let mountedDuringSubmit = false;
+      /** Request ids of accepted echoes already accounted for (baseline or reported). */
+      let seenEchoes = new Set();
+      let echoBaseline = false;
+      /**
+       * @param {string} phase DSH submit phase
+       * @param {string} draft composer text
+       * @param {{pendingSubmissions?: Array<{requestId?: string, text?: string, attachments?: unknown[]}>}|undefined} [session]
+       *   optional DSH SessionSnapshot; its accepted-submission echoes catch
+       *   sends the local phase edges miss (attachment-only sends, a commit
+       *   that races the phase observation).
+       */
+      const observe = function observe(phase, draft, session) {
+        const text = typeof draft === 'string' ? draft : '';
+        let accepted = false;
+        // (a) local submit-phase watch: frozen -> plain with committed draft.
         if (isSubmitPhase(phase)) {
-          // Entering a frozen submit phase: remember the draft being sent.
-          if (!isSubmitPhase(lastPhase)) frozenDraft = typeof draft === 'string' ? draft : '';
-          lastPhase = phase;
-          return false;
+          // Entering a frozen phase: remember the draft being sent. A watch
+          // that mounted while already frozen has its baseline from begin().
+          if (!isSubmitPhase(lastPhase)) frozenDraft = text;
+        } else {
+          const wasFrozen = isSubmitPhase(lastPhase);
+          if (wasFrozen && frozenDraft !== null) {
+            const sent = frozenDraft;
+            frozenDraft = null;
+            if (sent !== '' && text !== sent) accepted = true;
+          }
         }
-        const wasFrozen = isSubmitPhase(lastPhase);
         lastPhase = phase;
-        if (!wasFrozen || frozenDraft === null) return false;
-        const sent = frozenDraft;
+        // (b) authoritative echoes: a NEW accepted submission is proof the host
+        // took a prompt from this session. It counts once the composer no
+        // longer holds that exact text (commit applied or already empty).
+        const pending = session !== null && typeof session === 'object' && Array.isArray(session.pendingSubmissions)
+          ? session.pendingSubmissions : undefined;
+        if (pending !== undefined) {
+          if (!echoBaseline) {
+            for (const echo of pending) {
+              if (echo && typeof echo === 'object' && typeof echo.requestId === 'string') seenEchoes.add(echo.requestId);
+            }
+            echoBaseline = true;
+          } else {
+            for (const echo of pending) {
+              if (echo === null || typeof echo !== 'object') continue;
+              const id = typeof echo.requestId === 'string' ? echo.requestId : undefined;
+              if (id !== undefined && seenEchoes.has(id)) continue;
+              const echoText = typeof echo.text === 'string' ? echo.text : '';
+              // While a message is still waiting in the composer (draft === sent text)
+              // the commit has not happened yet; leave the echo unseen so the next
+              // observation (after the commit clears the draft) reports it.
+              if (echoText !== '' && text === echoText) continue;
+              if (id !== undefined) seenEchoes.add(id);
+              accepted = true;
+            }
+          }
+        }
+        if (!accepted) return false;
+        // Report once per transition: reset frozen state so a second poll of
+        // the same acceptance is not reported again.
         frozenDraft = null;
-        if (sent === '') return false;
-        // Commit observed: the sent draft is no longer what the editor holds.
-        return typeof draft === 'string' && draft !== sent;
+        return true;
       };
       return {
         sessionId: null,
         observe,
-        /** Start from a plain baseline for one session's panel. */
-        begin(sessionId, phase) {
+        /** Start from a baseline for one session's panel; existing echoes are not sends. */
+        begin(sessionId, phase, session, draft) {
           this.sessionId = sessionId;
           lastPhase = typeof phase === 'string' ? phase : 'plain';
-          frozenDraft = null;
+          mountedDuringSubmit = false;
+          mountedDraft = typeof draft === 'string' ? draft : null;
+          // Mounting while the composer is ALREADY frozen (the user hit send
+          // first, then the panel mounted) captures that frozen draft now: the
+          // first later observation is the commit returning to plain.
+          frozenDraft = isSubmitPhase(lastPhase) ? mountedDraft : null;
+          echoBaseline = false;
+          seenEchoes = new Set();
+          if (session !== null && typeof session === 'object' && Array.isArray(session.pendingSubmissions)) {
+            for (const echo of session.pendingSubmissions) {
+              if (echo && typeof echo === 'object' && typeof echo.requestId === 'string') seenEchoes.add(echo.requestId);
+            }
+            echoBaseline = true;
+          }
         },
       };
     }
@@ -775,9 +1432,15 @@ window.__ModuleLoader__.load({
       const snap = recordFor(sessionId);
       if (snap.phase !== 'running' && snap.phase !== 'done') return;
       if (snap.hidden === true) return; // nothing was on screen
-      emit(sessionId, { hidden: true, sent: true });
+      emit(sessionId, { hidden: true, sent: true, closedBy: 'send' });
       if (typeof locale === 'string') {
-        showToast(sessionId, translate(locale, 'panel.sent-closed', undefined));
+        const t = (key) => translate(locale, key, undefined);
+        // The toast's action is a real undo of that auto-close: it reopens the
+        // same results without aborting, re-sending or re-requesting anything.
+        showToast(sessionId, t('panel.sent-closed'), {
+          action: t('toast.undo-close'),
+          onAction: () => undoClose(sessionId),
+        });
       }
     }
 
@@ -803,21 +1466,15 @@ window.__ModuleLoader__.load({
 
         React.useEffect(() => {
           // The "type something first" hint is stale as soon as there is text.
-          if (draft.trim() !== '' && toastOf(sessionId) !== null) clearToast(sessionId);
+          // An actionable toast (Reopen / Undo) is never dismissed by typing:
+          // the draft is normally non-empty right after an auto-close.
+          if (draft.trim() !== '' && toastEntryOf(sessionId)?.action === null && toastOf(sessionId) !== null) clearToast(sessionId);
         }, [draft, sessionId]);
 
         const running = snap.busy;
         const hasDraft = typeof draft === 'string' && draft.trim() !== '';
-        // No current session (DSH "session-maybe" context) means there is
-        // nowhere to own a run or its result: stay inert instead of sharing
-        // the global IDLE record.
         const hasSession = typeof sessionId === 'string' && sessionId !== '';
-        // A run the user tucked away (sent or closed) is still alive: the
-        // toolbar offers it back instead of forcing a fresh generation.
         const reopenable = snap.phase === 'done' && snap.hidden === true;
-        // While the panel is open on a running request the toolbar button
-        // closes it (the explicit «取消» inside the panel aborts the request);
-        // a hidden running request is only reopened, never toggled off.
         const clickable = hasSession && (running || phase === 'plain' || reopenable);
 
         const onClick = () => {
@@ -834,8 +1491,6 @@ window.__ModuleLoader__.load({
             showToast(sessionId, t('issue.draft-too-long', { limit: MAX_DRAFT_CHARS }));
             return;
           }
-          // The session's displayed model route comes from DSH's own durable
-          // projection. The host falls back to the live agent or the default.
           let model;
           try {
             const selection = typeof useProjection === 'function' ? useProjection('modelSelection') : undefined;
@@ -857,8 +1512,14 @@ window.__ModuleLoader__.load({
 
         const visible = (snap.phase === 'running' || snap.phase === 'done') && snap.hidden !== true;
         const active = visible;
+        // While some versions are already usable, the toolbar shows progress
+        // instead of a bare spinner label: "2/3 ready".
+        const readyCount = snap.strategies.filter((item) => snap.candidates[item.id]?.ok === true).length;
+        const totalCount = snap.strategies.length;
         const label = reopenable ? t('panel.reopen')
-          : running ? t('button.busy') : t('button.label');
+          : running ? (readyCount > 0 && totalCount > 0
+            ? t('button.progress', { ready: readyCount, total: totalCount })
+            : t('button.busy')) : t('button.label');
         const title = reopenable ? t('panel.reopen')
           : running ? (snap.hidden ? t('button.hidden-running') : t('button.busy'))
             : hasDraft ? t('button.title') : t('button.empty');
@@ -880,7 +1541,17 @@ window.__ModuleLoader__.load({
             h(Sparkle, { spinning: running && !reopenable }),
             h('span', null, label),
           ),
-          toast !== null ? h('div', { className: 'dpc-toast', role: 'status' }, toast) : null,
+          toast !== null
+            ? h('div', { className: 'dpc-toast', role: 'status' },
+              h('span', null, toast.text),
+              toast.action !== null
+                ? h('button', {
+                  type: 'button', className: 'dpc-toast-action',
+                  onClick: () => runToastAction(sessionId),
+                }, toast.action)
+                : null,
+            )
+            : null,
         );
       };
     }
@@ -888,11 +1559,14 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------ panel
     function makePanel(ctx) {
       return function OptimizePanel(props) {
-        const { sessionId, useInput, inputActions, useSessions } = props;
+        const { sessionId, useInput, inputActions, useSessions, useSession } = props;
         const locale = useLocaleId(ctx);
         const t = (key, params) => translate(locale, key, params);
         const sessions = (typeof useSessions === 'function' ? useSessions : useNoSessions)((list) => list);
         React.useEffect(() => { pruneSessions(sessions); }, [sessions]);
+        // Optional authoritative session snapshot: catches sends the local
+        // composer phase edges miss (attachment-only sends, racing commits).
+        const sessionSnap = (typeof useSession === 'function' ? useSession : useNoSessions)((state) => state);
         const draft = useInput((state) => state.draft);
         const draftRev = useInput((state) => state.draftRev);
         const inputPhase = useInput((state) => state.phase);
@@ -903,6 +1577,9 @@ window.__ModuleLoader__.load({
         const [copied, setCopied] = React.useState(false);
         const [warnOpen, setWarnOpen] = React.useState(false);
         const panelRef = React.useRef(null);
+        const diffCache = React.useRef(new Map());
+        const keyRef = React.useRef({});
+        const previousFocus = React.useRef(null);
         // Hidden = sent/closed; the record (and an in-flight request) survives.
         const hasSession = typeof sessionId === 'string' && sessionId !== '';
         const open = hasSession && (snap.phase === 'running' || snap.phase === 'done') && snap.hidden !== true;
@@ -925,64 +1602,63 @@ window.__ModuleLoader__.load({
           // no longer matches what the composer showed right after adoption.
           if (!open && adopted !== null && adopted.draftAtAdopt !== undefined && draft !== adopted.draftAtAdopt) emit(sessionId, { adopted: null });
         }, [open, draft, snap.adopted, sessionId]);
-        // Auto-close on a confirmed successful send. Only the DSH submit
-        // transition (frozen phase -> plain with the sent draft committed)
-        // counts; an empty composer from manual deletion or a failed send
-        // keeps the panel open so the user can still choose another version.
-        // Watches belong to one session: its initial snapshot is only a
-        // baseline, never a transition from another session's frozen phase.
+        // Auto-close on a confirmed successful send: DSH's local submit phases
+        // (frozen -> plain with the committed draft) AND authoritative accepted
+        // submission echoes on the session snapshot. A failed send, manual
+        // clearing, or merely running while a draft is typed never matches.
+        // Watches belong to one session: existing echoes are only a baseline.
         const submitWatch = React.useRef(null);
         if (submitWatch.current === null || submitWatch.current.sessionId !== sessionId) {
           const watch = createSubmitWatch();
-          watch.begin(sessionId, inputPhase);
+          watch.begin(sessionId, inputPhase, sessionSnap, draft);
           submitWatch.current = watch;
         }
         React.useEffect(() => {
           const watch = submitWatch.current;
           if (watch === null || typeof watch.observe !== 'function' || watch.sessionId !== sessionId) return;
-          if (!watch.observe(inputPhase, draft)) return;
+          if (!watch.observe(inputPhase, draft, sessionSnap)) return;
           const run = recordFor(sessionId);
           if (run.phase !== 'running' && run.phase !== 'done') return;
           finishOnSend(sessionId, locale);
-        }, [inputPhase, draft, sessionId, locale]);
-        React.useEffect(() => {
-          if (!open) return undefined;
-          const onKey = (event) => {
-            if (event.key !== 'Escape') return;
-            // The panel is an opt-in floating layer above the composer: Esc
-            // tucks it away (the run keeps going; «取消» is the abort path).
-            event.stopPropagation();
-            event.preventDefault();
-            closeRun(sessionId, { locale });
-          };
-          window.addEventListener('keydown', onKey, true);
-          return () => window.removeEventListener('keydown', onKey, true);
-        }, [open, sessionId, locale]);
+        }, [inputPhase, draft, sessionSnap, sessionId, locale]);
         React.useEffect(() => {
           if (!copied) return undefined;
           const timer = window.setTimeout(() => setCopied(false), 1600);
           return () => window.clearTimeout(timer);
         }, [copied]);
 
-        if (!open) return null;
-
         const strategies = snap.strategies;
         const selectedId = snap.selected;
         const selected = selectedId ? snap.candidates[selectedId] : undefined;
         const text = typeof selected?.prompt === 'string' ? selected.prompt : '';
-        const ready = snap.phase === 'done';
-        const canApply = ready && selected?.ok === true && text.trim() !== '';
-        const draftChanged = ready && draft !== snap.baseDraft;
+        // `settled` = the whole run reached its final state (controls like
+        // "generate again" wait for it); a single finished version is already
+        // usable while others are still streaming, so apply does not wait.
+        const settled = snap.phase === 'done';
+        const usable = selected !== undefined && selected.pending !== true && selected.ok === true && text.trim() !== '';
+        const canApply = usable;
+        // After a confirmed send the composer is legitimately empty; that is
+        // not a user edit of the draft, so it must not read as "changed during
+        // generation". Once the user types something new, normal stale rules apply.
+        const sentEmpty = snap.sent === true && draft.trim() === '';
+        const draftChanged = usable && draft !== snap.baseDraft && !sentEmpty;
         const adoptedNow = canApply && snap.adopted !== null && snap.adopted.strategy === selectedId
           && snap.adopted.draftAtAdopt !== undefined && draft === snap.adopted.draftAtAdopt;
-        // Safety net for the observed session-switch loss: the composer is
-        // empty while this run was built from a non-empty draft. Offer the
-        // original back instead of letting "replace current" act on nothing.
-        const draftLost = ready && snap.baseDraft.trim() !== '' && draft.trim() === '';
-        // Hard guard for the same loss: an empty composer must never be
-        // overwritten by "replace" (that would only discard the original).
-        const applyBlocked = draftLost;
+        // Safety net for composer loss: the composer is empty while this run
+        // was built from a non-empty draft and it was NOT a confirmed send.
+        // Handoff: after a confirmed send (or while a send is in flight) the
+        // reopened panel belongs to a draft that is no longer in the composer.
+        // It stays usable for reading/copying/regenerating, but "replace"
+        // waits until there is no unfinished send in flight.
+        const sendingNow = isSubmitPhase(inputPhase);
+        const handoff = snap.sent === true || sendingNow;
+        const draftLost = usable && snap.sent !== true && snap.baseDraft.trim() !== '' && draft.trim() === '';
+        // Hard guard: an empty composer must never be overwritten by "replace".
+        const applyBlocked = draftLost || (handoff && sendingNow);
         const canReplace = canApply && !applyBlocked;
+        const canRetrySelected = selectedId !== null && selected !== undefined && selected.pending !== true
+          && selected.ok !== true && snap.retrying?.[selectedId] !== true;
+
         const restoreDraft = () => {
           if (!draftLost) return;
           const origin = snap.origin ?? { text: snap.baseDraft, references: [] };
@@ -991,19 +1667,37 @@ window.__ModuleLoader__.load({
         };
 
         const choose = (id) => {
-          if (snap.phase !== 'done') return;
-          emit(sessionId, { selected: id });
+          // Read the live record, not this render's snapshot: a shortcut may
+          // arrive before React re-rendered with the previous change.
+          if (recordFor(sessionId).candidates[id] === undefined) return;
+          // Remember an explicit pick (`focused`): progressive arrivals must
+          // never move the preview away from what the user chose.
+          emit(sessionId, { selected: id, focused: id });
           setCopied(false);
         };
-        const onKeyDownTabs = (event, index) => {
-          if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-          if (snap.phase !== 'done') return;
-          const next = (index + (event.key === 'ArrowRight' ? 1 : -1) + strategies.length) % strategies.length;
-          choose(strategies[next].id);
+
+        const focusTab = (index) => {
           window.requestAnimationFrame(() => {
-            const tab = panelRef.current?.querySelector?.(`[data-tab-index="${next}"]`);
+            const tab = panelRef.current?.querySelector?.(`[data-tab-index="${index}"]`);
             tab?.focus?.();
           });
+        };
+        const stepVersion = (delta) => {
+          const live = recordFor(sessionId);
+          const list = live.strategies;
+          if (list.length === 0) return;
+          const at = list.findIndex((item) => item.id === live.selected);
+          const next = ((at < 0 ? 0 : at) + delta + list.length) % list.length;
+          choose(list[next].id);
+          focusTab(next);
+        };
+
+        const onKeyDownTabs = (event, index) => {
+          if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+          if (strategies.length === 0) return;
+          const next = (index + (event.key === 'ArrowRight' ? 1 : -1) + strategies.length) % strategies.length;
+          choose(strategies[next].id);
+          focusTab(next);
           event.preventDefault();
         };
 
@@ -1045,17 +1739,404 @@ window.__ModuleLoader__.load({
             origin: snapshotOf({ draft: nextDraft, occurrences, claim }),
           });
         };
+        const retrySelected = () => {
+          if (!canRetrySelected) return;
+          void retryCandidate(sessionId, selectedId);
+        };
+        const cycleView = () => {
+          const order = ['changes', 'plain', 'compare'];
+          const at = order.indexOf(view);
+          setView(order[(at + 1) % order.length]);
+        };
+        // Enter adopts only a stable, faithful version: when the draft was
+        // edited meanwhile the explicit "replace anyway" click is required.
+        const adoptCurrent = () => {
+          if (!canReplace || adoptedNow || draftChanged) return false;
+          if (snap.busy && !usable) return false;
+          adopt();
+          return true;
+        };
+        keyRef.current = { adoptCurrent, stepVersion, cycleView };
+
+        // Keyboard shortcuts + focus containment for the floating panel.
+        // Shortcuts never steal keys from the composer/editor: when focus is
+        // in an editable element outside the panel, only Escape is handled.
+        React.useEffect(() => {
+          if (!open) return undefined;
+          const onKey = (event) => {
+            const state = keyRef.current || {};
+            if (event.key === 'Escape') {
+              // Esc tucks the panel away (the run keeps going; «取消» aborts).
+              event.stopPropagation();
+              event.preventDefault();
+              closeRun(sessionId, { locale });
+              return;
+            }
+            const target = event.target;
+            const panel = panelRef.current;
+            const inside = !!(panel && target && typeof panel.contains === 'function' && panel.contains(target));
+            const tag = target && typeof target.tagName === 'string' ? target.tagName : '';
+            const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable === true
+              || (typeof target?.closest === 'function' && target.closest('[contenteditable="true"]') !== null);
+            // Alt/Option+↑/↓ (an explicit modified chord) switches version even
+            // while the caret is in the composer: it conflicts with neither
+            // typing nor sending, so the user does not have to click the panel
+            // first. C and Enter stay native to the editor (they would type a
+            // literal "c" / send the message), so those still need focus
+            // outside an editable field.
+            const altStep = event.isComposing !== true && event.altKey && !event.ctrlKey && !event.metaKey
+              && (event.key === 'ArrowDown' || event.key === 'ArrowUp');
+            if (editable && !inside) {
+              if (altStep) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (typeof state.stepVersion === 'function') state.stepVersion(event.key === 'ArrowDown' ? 1 : -1);
+              }
+              return;
+            }
+            const doc = typeof document !== 'undefined' ? document : undefined;
+            const active = doc?.activeElement;
+            const focusInPanel = !!(panel && active && typeof panel.contains === 'function' && panel.contains(active));
+            if (event.key === 'Tab') {
+              // aria-modal dialog: keyboard focus stays inside the panel.
+              // (Pointer clicks can still reach the composer to keep editing.)
+              if (!panel || typeof panel.querySelectorAll !== 'function') return;
+              const focusables = Array.from(panel.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'))
+                .filter((node) => node !== panel);
+              if (focusables.length === 0) { event.preventDefault(); panel.focus?.(); return; }
+              const index = focusables.indexOf(active);
+              if (event.shiftKey) {
+                if (index <= 0 || !focusInPanel) {
+                  event.preventDefault();
+                  focusables[focusables.length - 1].focus?.();
+                }
+              } else if (index === focusables.length - 1 || index === -1 || !focusInPanel) {
+                event.preventDefault();
+                focusables[0].focus?.();
+              }
+              return;
+            }
+            if (event.isComposing) return;
+            if (altStep) {
+              event.preventDefault();
+              if (typeof state.stepVersion === 'function') state.stepVersion(event.key === 'ArrowDown' ? 1 : -1);
+              return;
+            }
+            if (!event.altKey && !event.ctrlKey && !event.metaKey && (event.key === 'c' || event.key === 'C')) {
+              event.preventDefault();
+              if (typeof state.cycleView === 'function') state.cycleView();
+              return;
+            }
+            if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+              // A focused button/link keeps its native activation; Enter on
+              // the panel itself or its non-interactive content adopts.
+              const interactive = tag === 'BUTTON' || tag === 'A' || tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA'
+                || target?.getAttribute?.('role') === 'button' || target?.getAttribute?.('role') === 'tab' || target?.getAttribute?.('role') === 'link';
+              if (interactive) return;
+              if (typeof state.adoptCurrent === 'function' && state.adoptCurrent()) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            }
+          };
+          window.addEventListener('keydown', onKey, true);
+          return () => window.removeEventListener('keydown', onKey, true);
+        }, [open, sessionId, locale]);
+
+        // Focus management for the non-stealing dialog: when opened while
+        // focus is not in an editable composer, move focus into the panel so
+        // keyboard users land inside; remember the opener and restore it on
+        // close when it is still connected.
+        React.useEffect(() => {
+          if (!open || typeof document === 'undefined') return undefined;
+          const panel = panelRef.current;
+          if (!panel) return undefined;
+          const current = document.activeElement;
+          const tag = current && typeof current.tagName === 'string' ? current.tagName : '';
+          const editing = tag === 'INPUT' || tag === 'TEXTAREA' || current?.isContentEditable === true;
+          if (!editing) {
+            previousFocus.current = current && current !== document.body ? current : null;
+            const target = typeof panel.querySelector === 'function' ? panel.querySelector('[tabindex="0"], button') : null;
+            (target || panel).focus?.();
+          }
+          return () => {
+            const previous = previousFocus.current;
+            previousFocus.current = null;
+            if (previous && previous.isConnected !== false && typeof previous.focus === 'function') {
+              try { previous.focus(); } catch { /* opener is gone */ }
+            }
+          };
+        }, [open]);
+
+        // Difference summary per candidate, cached by draft + rewrite so tab
+        // badges and the compare grid cost one diff per candidate per run.
+        const diffFor = (candidate) => {
+          if (candidate === undefined || candidate.pending === true || typeof candidate.prompt !== 'string' || candidate.prompt === '') return null;
+          const key = `${snap.baseDraft}\u0000${candidate.prompt}`;
+          const cache = diffCache.current;
+          let entry = cache.get(key);
+          if (entry === undefined) {
+            const ops = diffTokens(snap.baseDraft, candidate.prompt);
+            let added = 0, removed = 0;
+            for (const op of ops) {
+              const chars = Array.from(op.text).length;
+              if (op.type === 'add') added += chars;
+              else if (op.type === 'del') removed += chars;
+            }
+            // Semantic diff summary: which concrete things did the rewrite add
+            // or drop compared with the draft (links, file names, code, …).
+            // Fallback semantic summary for candidates from an older host (no
+            // `semantic` field): a compact token scan of the concrete kinds a
+            // user recognises. The engine's own `semantic` is preferred when
+            // present, so this never needs the full fidelity extractor.
+            const scanFacts = (text) => {
+              const facts = [];
+              const seen = new Set();
+              const push = (value, kind) => {
+                const v = String(value).trim();
+                if (v === '' || seen.has(`${kind}:${v}`)) return;
+                seen.add(`${kind}:${v}`);
+                facts.push({ value: v, kind });
+              };
+              for (const m of text.matchAll(/```[\s\S]*?```/g)) push(m[0].replace(/^```[^\n]*\n?|```$/g, '').trim(), 'code-block');
+              for (const m of text.matchAll(/`([^`\n]+)`/g)) push(m[1], 'code');
+              for (const m of text.matchAll(/\{\{[^{}\n]*\}\}/g)) push(m[0], 'variable');
+              for (const m of text.matchAll(/https?:\/\/[^\s<>"'`，。；、]+/g)) push(m[0].replace(/[.,;:!?)\]]+$/, ''), 'url');
+              for (const m of text.matchAll(/(?:^|(?<=[\s(（]))@[\w./-]+/g)) push(m[0], 'mention');
+              for (const m of text.matchAll(/\bv\d+(?:\.\d+){0,3}\b/gi)) push(m[0], 'version');
+              for (const m of text.matchAll(/[\w./-]*(?:[\/\\][A-Za-z0-9_.-]+)+\.[A-Za-z0-9]+|[A-Za-z0-9_-]+\.[A-Za-z0-9]+/g)) {
+                const token = m[0].replace(/^[^A-Za-z0-9_./\\-]+/, '');
+                if (!/[A-Za-z]/.test(token) || token.includes('/') === false && !/[A-Za-z0-9_]\.[A-Za-z0-9]+$/.test(token)) continue;
+                push(token, token.includes('/') || token.includes('\\') ? 'path' : 'filename');
+              }
+              for (const m of text.matchAll(/\b[A-Za-z_$][\w$]*\s*\(/g)) push(m[0].replace(/\s*\($/, ''), 'identifier');
+              return facts;
+            };
+            const draftFacts = scanFacts(snap.baseDraft);
+            const rewriteFacts = scanFacts(candidate.prompt);
+            const draftValues = new Set(draftFacts.map((f) => f.value));
+            const rewriteValues = new Set(rewriteFacts.map((f) => f.value));
+            const tally = (list) => {
+              const map = new Map();
+              for (const f of list) map.set(f.kind, (map.get(f.kind) || 0) + 1);
+              return [...map.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([kind, count]) => ({ kind, count }));
+            };
+            const addedFacts = tally(rewriteFacts.filter((f) => !draftValues.has(f.value) && !snap.baseDraft.includes(f.value)));
+            const removedFacts = tally(draftFacts.filter((f) => !rewriteValues.has(f.value) && !candidate.prompt.includes(f.value)));
+            entry = { ops, added, removed, addedFacts, removedFacts };
+            cache.set(key, entry);
+            if (cache.size > 24) cache.delete(cache.keys().next().value);
+          }
+          cache.delete(key); cache.set(key, entry);
+          return entry;
+        };
+        const diffNodes = (diff, keyPrefix) => diff.ops.map((op, index) => {
+          if (op.type === 'same') return op.text;
+          // Dual encoding: the semantic element (<del>/<ins>) carries the
+          // meaning for assistive tech and the visible +/− prefix carries it
+          // without relying on color alone.
+          if (op.type === 'del') {
+            return h('del', { key: `${keyPrefix}d${index}`, className: 'dpc-del', title: t('diff.removed'), 'aria-label': t('diff.removed') },
+              h('span', { className: 'dpc-sym', 'aria-hidden': true }, '−'), op.text);
+          }
+          return h('ins', { key: `${keyPrefix}a${index}`, className: 'dpc-add', title: t('diff.added'), 'aria-label': t('diff.added') },
+            h('span', { className: 'dpc-sym', 'aria-hidden': true }, '+'), op.text);
+        });
+
+        if (!open) return null;
 
         const renderNotice = () => {
-          if (snap.note === null) return null;
-          return h('div', { className: 'dpc-notice', 'data-tone': snap.note.tone, role: snap.note.tone === 'warn' ? 'alert' : 'status' }, snap.note.text);
+          const nodes = [];
+          if (snap.sent === true) {
+            nodes.push(h('div', { key: 'handoff', className: 'dpc-notice dpc-handoff', 'data-tone': 'info', role: 'status' }, t('panel.handoff')));
+          }
+          if (snap.note !== null) {
+            nodes.push(h('div', { key: 'note', className: 'dpc-notice', 'data-tone': snap.note.tone, role: snap.note.tone === 'warn' ? 'alert' : 'status' }, snap.note.text));
+          }
+          return nodes.length === 0 ? null : h(React.Fragment, null, nodes);
+        };
+
+        const renderViewRow = (right) => h('div', { key: 'viewrow', className: 'dpc-foot' },
+          h('div', { className: 'dpc-seg', role: 'group', 'aria-label': t('view.preview-aria') },
+            [['changes', 'view.changes'], ['plain', 'view.plain'], ['compare', 'view.compare']].map(([id, key]) => h('button', {
+              key: id, type: 'button', 'aria-pressed': view === id ? 'true' : 'false', onClick: () => setView(id),
+            }, t(key))),
+          ),
+          h('span', { className: 'dpc-grow' }),
+          right,
+        );
+
+        const mod = modifierLabel();
+        const total = strategies.length;
+        const readyCount = strategies.filter((item) => snap.candidates[item.id]?.ok === true).length;
+        const liveText = snap.phase === 'running'
+          ? (readyCount > 0 ? t('live.ready', { ready: readyCount, total }) : t('live.working'))
+          : t('live.done', { total });
+        const warnCountOf = (candidate) => (Array.isArray(candidate?.warnings) ? candidate.warnings.length : 0);
+        const kindName = (kind) => {
+          const known = ['code-block', 'code', 'url', 'path', 'filename', 'version', 'variable', 'mention', 'command', 'identifier'];
+          return t(known.includes(kind) ? `kind.${kind}` : 'kind.identifier');
+        };
+        /** "链接×2、文件名×1、…" with at most two named kinds; the rest as "+N". */
+        const semanticParts = (facts) => {
+          if (facts.length === 0) return '';
+          const named = facts.slice(0, 2).map((f) => (f.count > 1 ? `${kindName(f.kind)}×${f.count}` : kindName(f.kind)));
+          let text = named.join('、');
+          if (facts.length > 2) {
+            const restCount = facts.slice(2).reduce((sum, f) => sum + f.count, 0);
+            text += `、+${restCount}`;
+          }
+          return text;
+        };
+        /**
+         * Semantic change summary for a ready candidate. Uses the engine's
+         * deterministic `semantic` field when present; otherwise derives the
+         * same counts locally from the diff facts (older hosts).
+         */
+        const semanticOf = (candidate) => {
+          if (candidate === null || typeof candidate !== 'object' || candidate.pending === true || typeof candidate.prompt !== 'string') return [];
+          let addedFacts = [];
+          let removedFacts = [];
+          if (candidate.semantic !== null && typeof candidate.semantic === 'object') {
+            if (Array.isArray(candidate.semantic.added)) addedFacts = candidate.semantic.added;
+            if (Array.isArray(candidate.semantic.removed)) removedFacts = candidate.semantic.removed;
+          } else {
+            const diff = diffFor(candidate);
+            if (diff === null) return [];
+            addedFacts = diff.addedFacts;
+            removedFacts = diff.removedFacts;
+          }
+          const items = [];
+          if (addedFacts.length > 0) items.push({ key: 'add', tone: 'add', label: `+${t('semantic.added', { parts: semanticParts(addedFacts) })}`, text: t('semantic.added', { parts: semanticParts(addedFacts) }) });
+          if (removedFacts.length > 0) items.push({ key: 'del', tone: 'del', label: `−${t('semantic.removed', { parts: semanticParts(removedFacts) })}`, text: t('semantic.removed', { parts: semanticParts(removedFacts) }) });
+          return items;
+        };
+        const badgeList = (candidate, state, includeSemantic = true) => {
+          const nodes = [];
+          if (state === 'ready') {
+            const diff = diffFor(candidate);
+            if (diff !== null && (diff.added > 0 || diff.removed > 0)) {
+              nodes.push(h('span', { key: 'add', className: 'dpc-badge dpc-badge-add', 'aria-hidden': true, title: t('tab.badge-add-title', { count: diff.added }) }, `+${diff.added}`));
+              nodes.push(h('span', { key: 'del', className: 'dpc-badge dpc-badge-del', 'aria-hidden': true, title: t('tab.badge-del-title', { count: diff.removed }) }, `−${diff.removed}`));
+            }
+            // Semantic diff chips: a short, human-readable list of what the
+            // rewrite added or removed (links, file names, code, …), not just
+            // counts. They sit next to the numeric +n/−n badges.
+            if (includeSemantic) {
+              for (const item of semanticOf(candidate)) {
+                nodes.push(h('span', {
+                  key: `sem-${item.key}`, className: `dpc-badge dpc-badge-${item.tone} dpc-badge-semantic`, 'aria-hidden': true, title: item.text,
+                }, item.label));
+              }
+            }
+            const warnings = warnCountOf(candidate);
+            if (warnings > 0) nodes.push(h('span', { key: 'warn', className: 'dpc-badge dpc-badge-warn', 'aria-hidden': true, title: t('tab.badge-warn-title', { count: warnings }) }, `!${warnings}`));
+          } else if (state === 'bad') {
+            const count = Array.isArray(candidate?.issues) && candidate.issues.length > 0 ? candidate.issues.length : 1;
+            nodes.push(h('span', { key: 'bad', className: 'dpc-badge dpc-badge-warn', 'aria-hidden': true, title: t('tab.badge-warn-title', { count }) }, `!${count}`));
+          }
+          return nodes;
+        };
+
+        const semanticBadgeNodes = (candidate, state) => {
+          if (state !== 'ready') return [];
+          return semanticOf(candidate).map((item) => h('span', {
+            key: `sem-${item.key}`, className: `dpc-badge dpc-badge-${item.tone} dpc-badge-semantic`, 'aria-hidden': true, title: item.text,
+          }, item.label));
         };
 
         const renderBody = () => {
+          if (view === 'compare') {
+            // Row-aligned comparison: every column is cut into paragraphs
+            // (blank-line separated) and row R shows paragraph R of every
+            // column side by side, with the draft's paragraph as reference.
+            // Equal row counts (or a single paragraph) line up exactly; when
+            // the rewrites restructure the text the rows are still shown in
+            // order and each column keeps its full content.
+            const splitParagraphs = (value) => String(value).replace(/\r\n?/g, '\n').split(/\n\s*\n+/).map((p) => p.trim()).filter((p) => p !== '');
+            const draftParagraphs = splitParagraphs(snap.baseDraft);
+            const columnsMeta = strategies.map((strategy) => {
+              const candidate = snap.candidates[strategy.id];
+              const pending = candidate === undefined || candidate.pending === true;
+              const usableCol = !pending && candidate.ok === true && typeof candidate.prompt === 'string' && candidate.prompt.trim() !== '';
+              const diff = usableCol ? diffFor(candidate) : null;
+              const state = pending ? 'pending' : usableCol ? 'ready' : 'bad';
+              const semantic = semanticOf(candidate);
+              return { strategy, candidate, pending, usableCol, diff, state, semantic, paragraphs: usableCol ? splitParagraphs(candidate.prompt) : [] };
+            });
+            const rowCount = Math.max(draftParagraphs.length, ...columnsMeta.map((m) => m.paragraphs.length), 1);
+            const rows = [];
+            // Header row: one clickable header per version column (+ a label
+            // cell above the draft reference). Sticky so it stays visible.
+            rows.push(h('div', { key: 'head', className: 'dpc-crow dpc-chead', role: 'row' },
+              h('div', { className: 'dpc-ccell dpc-cdrafthead', role: 'rowheader' }, t('compare.row-draft')),
+              columnsMeta.map((m) => {
+                const selectedCol = selectedId === m.strategy.id;
+                return h('div', { key: m.strategy.id, className: 'dpc-ccell dpc-ccolhead', role: 'columnheader', 'aria-colindex': strategies.indexOf(m.strategy) + 2 },
+                  h('button', {
+                    type: 'button', className: 'dpc-colhead', onClick: () => choose(m.strategy.id),
+                    'aria-pressed': selectedCol ? 'true' : 'false', title: t('compare.select'),
+                    'aria-label': `${m.strategy.label}${selectedCol ? `（${t('compare.current')}）` : ''}`,
+                  },
+                    h('span', { className: 'dpc-coltitle' }, m.strategy.label),
+                    selectedCol ? h('span', { className: 'dpc-badge dpc-badge-current' }, t('compare.current')) : null,
+                    ...badgeList(m.candidate, m.state, false),
+                  ),
+                  m.semantic.length > 0
+                    ? h('div', { className: 'dpc-colsemantic' }, ...semanticBadgeNodes(m.candidate, m.state))
+                    : null,
+                );
+              }),
+            ));
+            for (let r = 0; r < rowCount; r += 1) {
+              const draftText = draftParagraphs[r] ?? '';
+              rows.push(h('div', { key: `row-${r}`, className: 'dpc-crow', role: 'row', 'data-row': r },
+                h('div', { className: 'dpc-ccell dpc-cdraft', role: 'rowheader' }, draftText),
+                columnsMeta.map((m) => {
+                  if (!m.usableCol) {
+                    const selectedCol = selectedId === m.strategy.id;
+                    return h('div', {
+                      key: m.strategy.id, className: 'dpc-ccell dpc-ccol', role: 'cell', 'data-state': m.state,
+                      'data-selected': selectedCol ? 'true' : 'false',
+                    }, r === 0
+                      ? h('div', { className: 'dpc-colbody', 'data-state': m.state, 'aria-busy': m.pending ? 'true' : undefined },
+                        m.pending ? t('compare.pending') : t('compare.failed'))
+                      : null);
+                  }
+                  // Only the paragraph this rewrite has at row r (if any) is shown.
+                  // Inside the pair (draft paragraph, rewrite paragraph) the
+                  // differing part is highlighted with the same diff renderer
+                  // as the single-version view, so the row reads as a true
+                  // before → after comparison.
+                  const paragraph = m.paragraphs[r];
+                  const selectedCol = selectedId === m.strategy.id;
+                  const pairDiff = paragraph === undefined ? null
+                    : (draftText === '' ? null : diffTokens(draftText, paragraph));
+                  return h('div', {
+                    key: m.strategy.id, className: 'dpc-ccell dpc-ccol', role: 'cell',
+                    'data-selected': selectedCol ? 'true' : 'false', 'data-empty': paragraph === undefined ? 'true' : 'false',
+                  }, paragraph === undefined ? null
+                    : h('div', { className: 'dpc-paraphrase', 'data-para': r },
+                      pairDiff === null ? paragraph : diffNodes({ ops: pairDiff }, `cmp-${m.strategy.id}-${r}-`)));
+                }),
+              ));
+            }
+            return h(React.Fragment, null,
+              h('div', {
+                key: 'compare', className: 'dpc-compare', role: 'table', 'aria-label': t('compare.aria'),
+                'aria-rowcount': rowCount + 1, 'aria-colcount': strategies.length + 1,
+                style: { '--dpc-cols': String(strategies.length) },
+              }, rows),
+              renderViewRow(h('span', { className: 'dpc-meta' }, t('compare.hint'))),
+            );
+          }
           if (!selectedId) return null;
           if (selected === undefined || selected.pending === true) {
-            return h('div', { className: 'dpc-body', 'aria-busy': 'true' },
-              h('span', { className: 'dpc-status' }, t('panel.loading', { model: snap.model || 'DSH', count: strategies.filter((item) => snap.candidates[item.id]?.pending === true).length || 1 })));
+            return h(React.Fragment, null,
+              h('div', { key: 'loading', className: 'dpc-body', 'aria-busy': 'true' },
+                h('span', { className: 'dpc-status' }, t('panel.loading', { model: snap.model || 'DSH', count: strategies.filter((item) => snap.candidates[item.id]?.pending === true).length || 1 }))),
+              renderViewRow(null),
+            );
           }
           const issues = Array.isArray(selected.issues) ? selected.issues : [];
           const fatal = issues.filter((issue) => issue.severity === 'error');
@@ -1074,62 +2155,92 @@ window.__ModuleLoader__.load({
                 : null,
             ));
           }
-          // Fold every warning of this candidate into ONE expandable strip:
-          // a stack of yellow bars is read as noise and ignored. The count is
-          // shown collapsed; expanding lists each item, and token lists are
-          // never silently cut at 8 — the remainder is named explicitly.
-          const warningLine = (warning) => {
-            const text = warning.code === 'length-inflated' ? t('warn.inflated', { limit: warning.limit })
-              : warning.code === 'missing-numbers' ? t('warn.missing-numbers')
-                : warning.code === 'new-concrete-tokens' ? t('warn.new-tokens')
-                  : t('warn.unknown');
+          // Fold every warning of this candidate into ONE expandable strip.
+          // Each item answers three questions a user can act on:
+          //   1. what changed (plain-language title),
+          //   2. the exact evidence from their draft (the original snippet /
+          //      the added concrete token),
+          //   3. does it block me? (it does not — warnings never block apply).
+          // The strip is visible even when collapsed: its summary names what
+          // kind of change it is, not just a count.
+          const warningItems = warnings.map((warning) => {
+            const code = warning.code === 'missing-numbers' || warning.code === 'new-concrete-tokens' || warning.code === 'length-inflated'
+              ? warning.code : 'unknown';
             const tokens = Array.isArray(warning.tokens) ? warning.tokens : [];
             const shown = tokens.slice(0, 8);
-            return h('div', { key: warning.code, style: { lineHeight: '1.7' } },
-              h('span', null, `${text} `),
-              shown.map((fact, index) => h(React.Fragment, { key: `${fact.value ?? fact}-${index}` },
-                index > 0 ? h('span', null, '、') : null,
-                h('code', { style: { marginRight: 2 } }, fact.value ?? fact),
-                warning.code === 'missing-numbers' && typeof fact.category === 'string'
-                  ? h('span', { style: { opacity: 0.7, marginRight: 4 } }, `(${t(`num.${fact.category}`)})`)
-                  : null,
-              )),
-              tokens.length > shown.length
-                ? h('span', null, ` ${t('warn.more', { count: tokens.length - shown.length })}`)
-                : null,
-            );
-          };
+            // Warning codes from the engine (`new-concrete-tokens`, …) are not
+            // always the same string as their i18n key suffix.
+            const titleKey = code === 'new-concrete-tokens' ? 'new-tokens' : code;
+            const title = code === 'unknown' ? t('warn.unknown') : t(`warn.title.${titleKey === 'length-inflated' ? 'inflated' : titleKey}`);
+            const detail = code === 'missing-numbers' ? t('warn.detail.missing-numbers')
+              : code === 'new-concrete-tokens' ? t('warn.detail.new-tokens')
+                : code === 'length-inflated' ? t('warn.detail.inflated', { limit: warning.limit })
+                  : '';
+            const tokenKind = (fact) => {
+              if (fact.kind === 'number' && typeof fact.category === 'string') return t(`num.${fact.category}`);
+              return typeof fact.kind === 'string' && ['path', 'filename', 'code', 'code-block', 'url', 'version', 'variable', 'mention', 'command', 'identifier'].includes(fact.kind)
+                ? t(`kind.${fact.kind}`) : null;
+            };
+            const evidence = shown.map((fact, index) => {
+              const value = fact.value ?? fact;
+              const kindLabel = typeof fact === 'object' && fact !== null ? tokenKind(fact) : null;
+              return h(React.Fragment, { key: `${value}-${index}` },
+                index > 0 ? h('span', { 'aria-hidden': true }, '、') : null,
+                h('code', null, value),
+                kindLabel !== null ? h('span', { className: 'dpc-warn-kind' }, `（${kindLabel}）`) : null,
+              );
+            });
+            const more = tokens.length > shown.length
+              ? h('span', { className: 'dpc-warn-more' }, t('warn.more', { count: tokens.length - shown.length })) : null;
+            return { code, title, detail, evidence, more };
+          });
+
           if (warnings.length > 0) {
-            chunks.push(h('div', { key: 'warnings', className: 'dpc-notice', role: 'status' },
+            const summaryTitles = warningItems.map((item) => item.title);
+            const titleText = summaryTitles.length <= 2
+              ? summaryTitles.join(isEnglish(locale) ? ', ' : '、')
+              : `${summaryTitles.slice(0, 2).join(isEnglish(locale) ? ', ' : '、')}${isEnglish(locale) ? '…' : ' 等'}`;
+            chunks.push(h('div', { key: 'warnings', className: 'dpc-notice dpc-warning', role: 'status' },
               h('button', {
-                type: 'button', className: 'dpc-link',
+                type: 'button', className: 'dpc-warn-toggle',
                 'aria-expanded': warnOpen,
                 onClick: () => setWarnOpen((open) => !open),
-              }, t('warn.merged', { count: warnings.length })),
-              warnOpen ? h('div', { style: { marginTop: '4px' } }, warnings.map((warning) => warningLine(warning))) : null,
+              },
+                h('span', { className: 'dpc-warn-summary' }, t('warn.merged', { count: warnings.length, titles: titleText })),
+                h('span', { className: 'dpc-warn-chevron', 'aria-hidden': true }, warnOpen ? '▾' : '▸'),
+              ),
+              warnOpen ? h('div', { className: 'dpc-warn-body' },
+                warningItems.map((item) => h('div', { key: item.code, className: 'dpc-warn-item' },
+                  h('div', { className: 'dpc-warn-head' }, h('strong', null, item.title)),
+                  item.detail !== '' ? h('p', { className: 'dpc-warn-detail' }, item.detail) : null,
+                  item.evidence.length > 0
+                    ? h('div', { className: 'dpc-warn-evidence' },
+                      h('span', { className: 'dpc-warn-prefix' }, t(item.code === 'missing-numbers' ? 'warn.evidence.original' : 'warn.evidence.added')),
+                      ...item.evidence, item.more)
+                    : null,
+                )),
+                h('p', { className: 'dpc-warn-advice' }, t('warn.advice')),
+              ) : null,
             ));
+          }
+          // A failed/limited version offers its own retry, leaving the other
+          // candidates untouched.
+          if (canRetrySelected && selectedId !== null) {
+            chunks.push(h('button', {
+              key: 'retry', type: 'button', className: 'dpc-secondary dpc-retry', onClick: retrySelected,
+            }, t('panel.retry-one')));
           }
           let bodyNodes;
           if (text === '') {
             bodyNodes = h('span', { className: 'dpc-status' }, t('view.empty-failed'));
           } else if (view === 'changes' && fatal.every((issue) => issue.code === 'missing-facts') && selected.ok === true) {
-            bodyNodes = diffTokens(snap.baseDraft, text).map((op, index) => {
-              if (op.type === 'same') return op.text;
-              if (op.type === 'del') return h('span', { key: `d${index}`, className: 'dpc-del', title: t('diff.removed') }, op.text);
-              return h('span', { key: `a${index}`, className: 'dpc-add' }, op.text);
-            });
+            const diff = diffFor(selected);
+            bodyNodes = diff !== null ? diffNodes(diff, 'main-') : text;
           } else {
             bodyNodes = text;
           }
           chunks.push(h('div', { key: 'text', className: 'dpc-body', role: 'region', tabIndex: 0, 'aria-label': t('view.preview-aria') }, bodyNodes));
-          chunks.push(h('div', { key: 'viewrow', className: 'dpc-foot' },
-            h('div', { className: 'dpc-seg', role: 'group' },
-              h('button', { type: 'button', 'aria-pressed': view === 'changes' ? 'true' : 'false', onClick: () => setView('changes') }, t('view.changes')),
-              h('button', { type: 'button', 'aria-pressed': view === 'plain' ? 'true' : 'false', onClick: () => setView('plain') }, t('view.plain')),
-            ),
-            h('span', { className: 'dpc-grow' }),
-            h('span', { className: 'dpc-meta' }, t('meta.chars', { before: Array.from(snap.baseDraft).length, after: Array.from(text).length })),
-          ));
+          chunks.push(renderViewRow(h('span', { className: 'dpc-meta' }, t('meta.chars', { before: Array.from(snap.baseDraft).length, after: Array.from(text).length }))));
           if (fatal.length === 0 && selected.ok === true && warnings.length === 0) {
             chunks.push(h('p', { key: 'okmsg', className: 'dpc-status' }, t('view.all-ok')));
           }
@@ -1142,10 +2253,14 @@ window.__ModuleLoader__.load({
             className: 'dpc-panel',
             ref: panelRef,
             role: 'dialog',
+            'aria-modal': 'true',
             'aria-label': t('panel.title'),
+            tabIndex: -1,
             onMouseDown: (event) => event.stopPropagation(),
             onClick: (event) => event.stopPropagation(),
           },
+            h('div', { className: 'dpc-sr', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' },
+              [liveText, snap.note?.text ?? '', copied ? t('apply.copied') : ''].filter((s) => s !== '').join(' ')),
             h('div', { className: 'dpc-head' },
               h('span', { className: 'dpc-title' }, t('panel.title')),
               h('span', { className: 'dpc-sub', title: snap.model }, snap.model || ''),
@@ -1162,6 +2277,11 @@ window.__ModuleLoader__.load({
                 const isPending = candidate === undefined || candidate.pending === true;
                 const state = isPending ? 'running' : candidate.ok === true ? 'ready' : 'bad';
                 const label = strategy.label;
+                const diff = state === 'ready' ? diffFor(candidate) : null;
+                const warnings = state === 'ready' ? warnCountOf(candidate) : 0;
+                const aria = diff !== null
+                  ? t('tab.aria-with-diff', { label, added: diff.added, removed: diff.removed })
+                  : t('tab.aria', { label });
                 return h('button', {
                   key: strategy.id,
                   type: 'button',
@@ -1174,17 +2294,19 @@ window.__ModuleLoader__.load({
                   'aria-controls': 'dpc-tabpanel',
                   id: `dpc-tab-${strategy.id}`,
                   tabIndex: selectedId === strategy.id ? 0 : -1,
-                  'aria-label': t('tab.aria', { label }),
+                  'aria-label': aria,
+                  title: warnings > 0 ? t('tab.badge-warn-title', { count: warnings }) : undefined,
                   onClick: () => choose(strategy.id),
                   onKeyDown: (event) => onKeyDownTabs(event, index),
                 },
                   h('span', { className: 'dpc-dot', 'aria-hidden': true }),
                   h('span', null, state === 'running' ? t('tab.busy', { label }) : state === 'ready' ? label : t('tab.failed', { label })),
+                  ...badgeList(candidate, state),
                 );
               }),
             ),
             renderNotice(),
-            h('div', { id: 'dpc-tabpanel', role: 'tabpanel', className: 'dpc-panelbody', 'aria-labelledby': selectedId ? `dpc-tab-${selectedId}` : undefined },
+            h('div', { id: 'dpc-tabpanel', role: 'tabpanel', className: 'dpc-panelbody', 'aria-labelledby': selectedId ? `dpc-tab-${selectedId}` : undefined, 'aria-busy': snap.busy === true || snap.phase === 'running' ? 'true' : undefined },
               selected !== undefined && selected.pending !== true && typeof selected.description === 'string' && selected.description !== ''
                 ? h('p', { className: 'dpc-desc' }, selected.description)
                 : null,
@@ -1210,7 +2332,7 @@ window.__ModuleLoader__.load({
                 }, copied ? t('apply.copied') : t('apply.copy'))
                 : null,
               h('span', { className: 'dpc-grow' }),
-              ready
+              settled
                 ? h('button', { type: 'button', className: 'dpc-link', onClick: regenerate, disabled: snap.busy }, t('panel.retry-all'))
                 : null,
             ),
@@ -1224,6 +2346,7 @@ window.__ModuleLoader__.load({
               ? h('p', { className: 'dpc-status', role: 'status' }, t('apply.stale'))
               : null,
             h('p', { className: 'dpc-status' }, draftChanged ? t('panel.stale-tip') : t('panel.tip')),
+            h('p', { className: 'dpc-status', 'aria-label': t('shortcuts.aria') }, t('panel.shortcuts', { mod })),
           ),
         );
       };
@@ -1241,7 +2364,7 @@ window.__ModuleLoader__.load({
       // Test-only surface (enabled by test/client.test.mjs before the factory
       // runs); the module loader ignores extra keys on the registration.
       ...(typeof window !== 'undefined' && window.__DPC_TEST__ === true
-        ? { __test__: { store, recordFor, startRun, closeRun, cancelRun, reopenRun, finishOnSend, createSubmitWatch, pruneSessions, pruneRestingRuns, toastOf, writeDraft, MAX_RESTING_RUNS } }
+        ? { __test__: { store, recordFor, startRun, retryCandidate, closeRun, cancelRun, reopenRun, finishOnSend, createSubmitWatch, pruneSessions, pruneRestingRuns, toastOf, toastEntryOf, runToastAction, undoClose, showToast, clearToast, writeDraft, diffSummary, modifierLabel, DICT, MAX_RESTING_RUNS } }
         : {}),
       inject: ['slots', 'locale'],
       apply(ctx) {

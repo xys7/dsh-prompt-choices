@@ -34,8 +34,20 @@ function loadClient() {
     useEffect: (fn, deps) => (hookRuntime.current === null ? undefined : hookRuntime.current.useEffect(fn, deps)),
     useRef: (value) => (hookRuntime.current === null ? { current: value } : hookRuntime.current.useRef(value)),
     useState: (value) => (hookRuntime.current === null ? [value, () => {}] : hookRuntime.current.useState(value)),
-    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+    useSyncExternalStore: (_subscribe, getSnapshot) => {
+      // Optionally emulate React's dev-runtime invariant: getSnapshot() must
+      // return the same reference until the store actually changes, otherwise
+      // React re-renders forever and finally throws (which unmounts the slot).
+      if (hookRuntime.current !== null && hookRuntime.current.strictSnapshots === true) {
+        const first = getSnapshot();
+        const second = getSnapshot();
+        if (!Object.is(first, second)) throw new Error('The result of getSnapshot should be cached to avoid an infinite loop');
+        return second;
+      }
+      return getSnapshot();
+    },
   };
+  const keyListeners = new Map();
   const sandbox = {
     console,
     fetch,
@@ -43,9 +55,13 @@ function loadClient() {
     setTimeout,
     clearTimeout,
     navigator: {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
+    addEventListener: (type, fn) => {
+      if (!keyListeners.has(type)) keyListeners.set(type, new Set());
+      keyListeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => { keyListeners.get(type)?.delete(fn); },
     requestAnimationFrame: () => 0,
+    TextDecoder,
     Map, Set, Promise, JSON, Object, Array, Number, Math, String, RegExp, Error, Uint16Array,
   };
   sandbox.window = sandbox;
@@ -59,7 +75,53 @@ function loadClient() {
     throw new Error(`unexpected require ${name}`);
   });
   assert.ok(registrationValue.__test__, 'test surface must be exposed when __DPC_TEST__ is set');
-  return { ...registrationValue.__test__, pending, registration: registrationValue, hookRuntime };
+  /** Dispatch a synthetic keydown to every listener the client registered (capture or bubble). */
+  const dispatchKey = (event) => {
+    let prevented = false;
+    let stopped = false;
+    const full = {
+      altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false,
+      target: { tagName: 'BODY' },
+      preventDefault() { prevented = true; },
+      stopPropagation() { stopped = true; },
+      ...event,
+    };
+    for (const fn of [...(keyListeners.get('keydown') ?? [])]) fn(full);
+    return { prevented, stopped };
+  };
+  return { ...registrationValue.__test__, pending, registration: registrationValue, hookRuntime, dispatchKey, sandbox };
+}
+
+/** A fake NDJSON response whose events the test can push one at a time. */
+function createNdjsonStream() {
+  const encoder = new TextEncoder();
+  const queue = [];
+  let waiting = null;
+  let ended = false;
+  return {
+    response: {
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/x-ndjson; charset=utf-8' }),
+      body: {
+        getReader() {
+          return {
+            async read() {
+              if (queue.length > 0) return { done: false, value: queue.shift() };
+              if (ended) return { done: true, value: undefined };
+              return new Promise((resolve) => { waiting = resolve; });
+            },
+          };
+        },
+      },
+      async json() { throw new Error('stream response has no JSON body'); },
+    },
+    /** Push one or more NDJSON events (objects or raw strings); a newline is appended. */
+    push(...events) {
+      for (const event of events) queue.push(encoder.encode(`${typeof event === 'string' ? event : JSON.stringify(event)}\n`));
+      if (waiting !== null) { const resolve = waiting; waiting = null; resolve({ done: false, value: queue.shift() }); }
+    },
+    end() { ended = true; if (waiting !== null) { const resolve = waiting; waiting = null; resolve({ done: true, value: undefined }); } },
+  };
 }
 
 /** Flatten a stub React element tree into its text-bearing nodes. */
@@ -85,11 +147,11 @@ function flatten(node, out = []) {
 }
 
 /** Mount the plugin's two slot entries against a fake DSH slot context. */
-function mount(client) {
+function mount(client, active = 'zh') {
   const entries = {};
   const ctx = {
     effect: (fn) => fn(),
-    locale: { register: () => () => {}, subscribe: () => () => {}, getSnapshot: () => ({ active: 'zh' }) },
+    locale: (() => { const stable = { active }; return { register: () => () => {}, subscribe: () => () => {}, getSnapshot: () => stable }; })(),
     slots: {
       inject: (_name, factory) => factory(),
       register: (definition, component) => { entries[definition.name] = component; return () => {}; },
@@ -277,10 +339,11 @@ test('panel warns (yellow) instead of blocking when a rewrite drops a soft numbe
   client.pending[0].resolve(response([candidate2, { ...candidate2, id: 'structured' }, { ...candidate2, id: 'outcome' }]));
   await run;
   const harness = createPanelHarness(client, 'A', world);
-  // Warnings are folded into one expandable strip; the count shows collapsed.
+  // Warnings are folded into one expandable strip whose collapsed summary
+  // already says what kind of change happened (not just a count).
   const collapsed = harness.text(harness.render());
-  assert.ok(collapsed.includes('1 项需核对（点开查看）'), 'warning count is shown collapsed');
-  assert.ok(!collapsed.includes('注意：改写稿没有逐字保留原稿里的这些数字'), 'details hidden while collapsed');
+  assert.ok(collapsed.includes('改写有 1 项提醒：数字可能被改了（点开核对）'), 'collapsed summary names the kind of change');
+  assert.ok(!collapsed.includes('改写稿没有原样保留原稿里的这些数字'), 'details hidden while collapsed');
   assert.ok(collapsed.includes('用这一版替换输入框'), 'soft number loss does not block replacement');
   assert.ok(!collapsed.includes('因此不能替换'));
   assert.ok(!collapsed.includes('已保留原稿中的具体事实'), 'positive confirmation suppressed while warnings exist');
@@ -290,8 +353,11 @@ test('panel warns (yellow) instead of blocking when a rewrite drops a soft numbe
   assert.equal(toggle.props['aria-expanded'], false);
   toggle.props.onClick();
   const expanded = harness.text(harness.render());
-  assert.ok(expanded.includes('注意：改写稿没有逐字保留原稿里的这些数字'), 'missing-numbers warning appears after expanding');
-  assert.ok(expanded.includes('30'), 'the missing number is listed');
+  assert.ok(expanded.includes('数字可能被改了'), 'plain-language title appears after expanding');
+  assert.ok(expanded.includes('改写稿没有原样保留原稿里的这些数字'), 'detail explains what it means');
+  assert.ok(expanded.includes('原稿里的：'), 'evidence is labelled as coming from the draft');
+  assert.ok(expanded.includes('30（带单位数值）'), 'the numbers are listed with a human-readable kind');
+  assert.ok(expanded.includes('这只是提醒，不会阻止你使用这一版'), 'advice states it does not block');
 });
 
 test('multiple warnings fold into one strip and token lists state the remainder instead of cutting silently', () => {
@@ -314,15 +380,16 @@ test('multiple warnings fold into one strip and token lists state the remainder 
     const collapsed = harness.buttons(harness.render());
     const strips = collapsed.filter((b) => b.props['aria-expanded'] !== undefined);
     assert.equal(strips.length, 1, 'all warnings share one strip');
-    assert.ok(harness.text(strips[0]).includes('3 项需核对'));
+    assert.ok(harness.text(strips[0]).includes('改写有 3 项提醒：数字可能被改了、多出了原稿没有的内容 等'), 'several warnings are summarized by name');
     strips[0].props.onClick();
     const expanded = harness.text(harness.render());
-    assert.ok(expanded.includes('新增了原稿中没有的具体内容'));
-    assert.ok(expanded.includes('比原稿长了很多'));
+    assert.ok(expanded.includes('多出了原稿没有的内容'));
+    assert.ok(expanded.includes('篇幅比原稿长了很多'));
+    assert.ok(expanded.includes('改写稿里出现了原稿没有提到的具体内容'));
     // 11 missing numbers: 8 shown + explicit "3 more not shown", never a silent cut.
     assert.ok(expanded.includes('N8'));
     assert.ok(!expanded.includes('N9'));
-    assert.ok(expanded.includes('还有 3 项未显示'));
+    assert.ok(expanded.includes('还有 3 处未显示'));
   });
 });
 
@@ -424,16 +491,25 @@ function createHookRuntime() {
       const prev = state.hooks.get(i);
       const changed = prev === undefined || deps === undefined || prev.deps === undefined
         || deps.length !== prev.deps.length || deps.some((d, k) => !Object.is(d, prev.deps[k]));
-      state.hooks.set(i, { deps });
-      if (changed) state.pendingEffects.push(fn);
+      if (changed && prev !== undefined && typeof prev.cleanup === 'function') {
+        try { prev.cleanup(); } catch { /* ignore */ }
+      }
+      state.hooks.set(i, { deps, cleanup: prev?.cleanup });
+      if (changed) state.pendingEffects.push({ index: i, fn });
     },
-    flush() { for (const fn of state.pendingEffects.splice(0)) fn(); },
+    flush() {
+      for (const { index, fn } of state.pendingEffects.splice(0)) {
+        const cleanup = fn();
+        const slot = state.hooks.get(index);
+        if (slot !== undefined) slot.cleanup = typeof cleanup === 'function' ? cleanup : undefined;
+      }
+    },
   };
 }
 
 /** Render the panel entry as a persistent component with live props. */
 function createPanelHarness(client, sessionId, world) {
-  const entries = mount(client);
+  const entries = mount(client, world.locale === 'en' ? 'en' : 'zh');
   const React = client.React;
   const runtime = createHookRuntime();
   client.hookRuntime.current = runtime;
@@ -463,6 +539,8 @@ function createPanelHarness(client, sessionId, world) {
       const props = {
         sessionId, inputActions: { setDraft: (value) => { nextWorld.writes.push({ sessionId, value }); } },
         useInput: (selector) => selector(nextWorld.input),
+        useSession: (selector) => selector(nextWorld.session ?? {}),
+        useSessions: (selector) => selector(nextWorld.sessions ?? { phase: 'ready', ids: ['A', 'B'], byId: { A: {}, B: {} } }),
       };
       const out = entries['conversation.input.overlay'](props);
       const expanded = expandNode(out);
@@ -918,4 +996,1220 @@ test('a run without a real session id is refused and the button is inert', () =>
   buttons[0].props.onClick();
   assert.equal(client.pending.length, 0);
   assert.equal(text.length >= 0, true);
+});
+
+// ---------------------------------------------------------------- part 二 UX
+test('progressive streaming shows a finished version before slower ones finish, and keeps it after done', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const [concise, structured, outcome] = candidatesFor(draft);
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  const req = client.pending[0];
+  assert.equal(req.body.stream, true, 'client asks the host for progressive mode');
+  const stream = createNdjsonStream();
+  req.resolve(stream.response);
+  // Only 'concise' has settled so far.
+  stream.push({ type: 'candidate', candidate: concise, model: 'p/m' });
+  await tick(); await tick(); await tick();
+  const mid = client.recordFor('A');
+  assert.equal(mid.candidates.concise.ok, true, 'finished candidate delivered while others pending');
+  assert.equal(mid.candidates.structured.pending, true);
+  assert.equal(mid.candidates.outcome.pending, true);
+  assert.equal(mid.selected, 'concise', 'first usable version is previewed immediately');
+  assert.equal(mid.phase, 'running', 'run stays live until the slow strategies settle');
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const harness = createPanelHarness(client, 'A', world);
+  const midText = harness.text(harness.render());
+  assert.ok(midText.includes('精准直给'), 'finished tab is labelled');
+  assert.ok(midText.includes('1/3 个版本已就绪，其余仍在生成…'), 'live status is announced');
+  assert.ok(harness.buttons(harness.render()).some((b) => harness.text(b) === '用这一版替换输入框'), 'a ready version is usable before all finish');
+  // Remaining strategies arrive, then the final done event.
+  stream.push(
+    { type: 'candidate', candidate: structured, model: 'p/m' },
+    { type: 'candidate', candidate: outcome, model: 'p/m' },
+    { type: 'done', ok: true, candidates: [concise, structured, outcome], model: 'p/m' },
+  );
+  stream.end();
+  await run;
+  const end = client.recordFor('A');
+  assert.equal(end.phase, 'done');
+  assert.equal(end.streaming, false);
+  assert.equal(end.selected, 'concise');
+  assert.ok(STRATEGIES.every((s) => end.candidates[s.id]?.ok === true));
+  const endText = harness.text(harness.render());
+  assert.ok(endText.includes('3 个版本已生成。'));
+});
+
+test('an explicit choice is never overridden by a later progressive arrival', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const [concise, structured, outcome] = candidatesFor(draft);
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  const req = client.pending[0];
+  const stream = createNdjsonStream();
+  req.resolve(stream.response);
+  stream.push({ type: 'candidate', candidate: structured, model: 'p/m' });
+  await tick(); await tick(); await tick();
+  assert.equal(client.recordFor('A').selected, 'structured', 'first usable shown while concise is pending');
+  // User explicitly picks concise (still pending) — as the tab click does.
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  const tab = harness.buttons(harness.render()).find((b) => b.props.role === 'tab' && harness.text(b).includes('精准直给'));
+  tab.props.onClick();
+  assert.equal(client.recordFor('A').focused, 'concise');
+  // New usable arrivals must not steal the preview.
+  stream.push(
+    { type: 'candidate', candidate: concise, model: 'p/m' },
+    { type: 'candidate', candidate: outcome, model: 'p/m' },
+    { type: 'done', ok: true, candidates: [concise, structured, outcome], model: 'p/m' },
+  );
+  stream.end();
+  await run;
+  assert.equal(client.recordFor('A').selected, 'concise', 'explicit pick survives later arrivals and final settlement');
+  harness.render();
+  const after = harness.text(harness.render());
+  assert.ok(after.includes('精准直给：把 src/app.ts 的 retry 改成 3 次'));
+});
+
+test('a failed strategy can be retried alone without touching the other candidates', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const [concise, , outcome] = candidatesFor(draft);
+  const failedStructured = { id: 'structured', label: '结构清晰', description: '', prompt: '', ok: false, issues: [{ code: 'rate-limited', severity: 'error', message: 'busy' }] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response([concise, failedStructured, outcome]));
+  await run;
+  const before = { concise: client.recordFor('A').candidates.concise, outcome: client.recordFor('A').candidates.outcome };
+  assert.equal(client.recordFor('A').note.tone, 'warn');
+  assert.match(client.recordFor('A').note.text, /2 个版本已就绪/);
+  // Retrying a ready candidate is refused.
+  await client.retryCandidate('A', 'concise');
+  assert.equal(client.pending.length, 1, 'ready candidate needs no retry');
+  // Open the failed tab: it offers a per-version retry (and the other two stay listed).
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  const failedTab = harness.buttons(harness.render()).find((b) => b.props.role === 'tab' && harness.text(b).includes('结构清晰 · 未通过'));
+  assert.ok(failedTab, 'failed tab is rendered as failed');
+  failedTab.props.onClick();
+  const retryButton = harness.buttons(harness.render()).find((b) => harness.text(b) === '只重试这一版');
+  assert.ok(retryButton, 'the failed version offers a single-version retry button');
+  retryButton.props.onClick();
+  assert.equal(client.pending.length, 2);
+  const retryReq = client.pending[1];
+  assert.deepEqual(retryReq.body.strategies, ['structured']);
+  assert.equal(retryReq.body.draft, draft);
+  assert.deepEqual(retryReq.body.model, MODEL);
+  assert.equal(client.recordFor('A').retrying.structured, true);
+  assert.equal(client.recordFor('A').candidates.structured.pending, true, 'only that tab goes back to pending');
+  assert.equal(client.recordFor('A').candidates.concise, before.concise, 'ready candidate untouched');
+  assert.equal(client.recordFor('A').candidates.outcome, before.outcome, 'other ready candidate untouched');
+  // While retrying, the busy flag stays so closing/should not lose the other results.
+  assert.equal(client.recordFor('A').phase, 'running');
+  const during = harness.text(harness.render());
+  assert.ok(during.includes('结构清晰 · 生成中…'));
+  // Resolve the retry with a good candidate for structured.
+  const fixed = { ...concise, id: 'structured', label: '结构清晰', prompt: '结构清晰：分三步把 src/app.ts 的 retry 改成 3 次' };
+  retryReq.resolve(response([fixed]));
+  await tick(); await tick();
+  const after = client.recordFor('A');
+  assert.equal(after.phase, 'done');
+  assert.equal(after.busy, false);
+  assert.equal(after.retrying.structured, undefined);
+  assert.equal(after.candidates.structured.ok, true);
+  assert.equal(after.candidates.structured.prompt, fixed.prompt);
+  assert.equal(after.candidates.concise, before.concise);
+  assert.equal(after.note, null, 'all three usable now: the partial warning is cleared');
+  const text = harness.text(harness.render());
+  assert.ok(text.includes('分三步把 src/app.ts 的 retry 改成 3 次'), 'the retried version is previewed after success');
+});
+
+test('a single retry failure keeps the other candidates and puts the failure back on its own tab', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const [concise, , outcome] = candidatesFor(draft);
+  const failedStructured = { id: 'structured', label: '结构清晰', description: '', prompt: '', ok: false, issues: [{ code: 'rate-limited', severity: 'error', message: 'busy' }] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response([concise, failedStructured, outcome]));
+  await run;
+  const retryPromise = client.retryCandidate('A', 'structured');
+  client.pending[1].resolve({ status: 200, json: async () => ({ ok: false, error: { code: 'rate-limited', message: 'busy' } }) });
+  await retryPromise;
+  const after = client.recordFor('A');
+  assert.equal(after.phase, 'done');
+  assert.equal(after.candidates.structured.ok, false);
+  assert.equal(after.candidates.structured.issues[0].code, 'rate-limited');
+  assert.equal(after.candidates.concise.ok, true);
+  assert.equal(after.candidates.outcome.ok, true);
+  assert.match(after.note.text, /这一版重试失败/);
+  assert.match(after.note.text, /限流/);
+});
+
+test('cancel aborts an in-flight single retry as well and resets the record', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const [concise, , outcome] = candidatesFor(draft);
+  const failedStructured = { id: 'structured', label: '结构清晰', description: '', prompt: '', ok: false, issues: [{ code: 'rate-limited', severity: 'error' }] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response([concise, failedStructured, outcome]));
+  await run;
+  const retryPromise = client.retryCandidate('A', 'structured');
+  const retryReq = client.pending[1];
+  client.cancelRun('A', 'zh');
+  assert.equal(retryReq.signal.aborted, true, 'explicit cancel aborts the retry request too');
+  assert.equal(client.recordFor('A').phase, 'idle');
+  await retryPromise;
+  assert.equal(client.recordFor('A').phase, 'idle', 'late retry settlement is ignored after cancel');
+});
+
+test('two-level send fallback: an accepted submission echo with an empty composer auto-closes the panel', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  // Baseline: a previously accepted prompt is already listed; no auto-close may trigger from it.
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [], session: { pendingSubmissions: [{ requestId: 'old-1', text: '上一条消息', attachments: [] }] } };
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  assert.equal(client.recordFor('A').hidden, false, 'existing echoes are not a send');
+  // Attachment-only send: no 'sending' phase change is observed, the draft stays
+  // empty, but DSH reports a new accepted submission echo.
+  world.session = { pendingSubmissions: [{ requestId: 'old-1', text: '上一条消息', attachments: [] }, { requestId: 'new-2', text: '', attachments: [{ type: 'image' }] }] };
+  harness.render();
+  await tick();
+  const rec = client.recordFor('A');
+  assert.equal(rec.hidden, true, 'panel tucked away on the authoritative echo');
+  assert.equal(rec.sent, true);
+  assert.equal(rec.phase, 'done', 'results kept');
+  // Self-heal: an error must not leave stale entries blocking retries.
+  assert.equal(harness.text(harness.render()).includes('选择一份改写稿'), false);
+});
+
+test('send fallback does not fire while the sent text is still in the composer or for a running turn with a typed draft', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const run = client.startRun({ draft, rev: 1, model: 'p/m', locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [], session: { pendingSubmissions: [] } };
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  // Echo appears while the composer still holds exactly the sent text (not committed yet).
+  world.session = { pendingSubmissions: [{ requestId: 'r1', text: draft, attachments: [] }] };
+  harness.render();
+  await tick();
+  assert.equal(client.recordFor('A').hidden, false, 'not a send until the commit is observed');
+  // After commit the composer no longer holds it.
+  world.input = { draft: '', draftRev: 2, phase: 'plain', occurrences: [], claim: undefined };
+  harness.render();
+  await tick();
+  assert.equal(client.recordFor('A').hidden, true, 'the same echo confirms the send once committed');
+  assert.equal(client.recordFor('A').sent, true);
+});
+
+test('actionable toast: reopening through the toast button restores the panel without re-requesting', async () => {
+  const client = loadClient();
+  const entries = mount(client);
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  client.closeRun('A', { locale: 'zh' });
+  const entry = client.toastEntryOf('A');
+  assert.equal(entry.action, '撤销收起');
+  assert.match(entry.text, /结果仍保留/);
+  assert.equal(client.pending.length, 1);
+  const buttonProps = {
+    sessionId: 'A',
+    useInput: (selector) => selector({ draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }),
+    useProjection: () => undefined, inputActions: { setDraft: () => {} },
+  };
+  const text = renderEntry(entries['conversation.input.right'], buttonProps).join('');
+  assert.ok(text.includes('撤销收起'), 'toast action button label is rendered');
+  assert.ok(text.includes('结果仍保留'));
+  client.runToastAction('A');
+  assert.equal(client.recordFor('A').hidden, false, 'undo restores the panel');
+  assert.equal(client.toastOf('A'), null, 'toast dismissed after its action');
+  assert.equal(client.pending.length, 1, 'undo never re-requests');
+});
+
+test('auto-close after a successful send offers an undo-style reopen in the toast', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  world.input = { draft, draftRev: 2, phase: 'sending', occurrences: [], claim: undefined };
+  harness.render();
+  world.input = { draft: '', draftRev: 3, phase: 'plain', occurrences: [], claim: undefined };
+  harness.render();
+  await tick();
+  assert.equal(client.recordFor('A').hidden, true);
+  const entry = client.toastEntryOf('A');
+  assert.equal(entry.action, '撤销收起');
+  client.runToastAction('A');
+  assert.equal(client.recordFor('A').hidden, false);
+  // Reopened after a send: the sent flag keeps the lost-draft warning away, and
+  // all three results are still usable (apply is offered again as a fresh copy).
+  const reopened = harness.render();
+  assert.ok(!harness.text(reopened).includes('把原草稿放回输入框'));
+  assert.equal(client.recordFor('A').sent, true);
+});
+
+// --------------------------------------------------- part 二: compare, keys, a11y
+test('tabs carry difference badges (+ / −) versus the draft and an accessible suffix', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const rewritten = '请把 src/app.ts 里的 retry 重试次数改成 3 次，并补充超时处理。';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(STRATEGIES.map((s) => ({ id: s.id, label: s.label, prompt: `${rewritten}`, description: '', ok: true, issues: [] }))));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  const tree = harness.render();
+  const tabs = harness.buttons(tree).filter((b) => b.props.role === 'tab');
+  assert.equal(tabs.length, 3);
+  for (const tab of tabs) {
+    const text = harness.text(tab);
+    assert.match(text, /\+\d+/, 'added-character badge is shown on each ready tab');
+    assert.match(text, /−\d+/, 'removed-character badge is shown on each ready tab');
+    const summary = client.diffSummary(draft, rewritten);
+    assert.ok(tab.props['aria-label'].includes(`新增 ${summary.added} 字、删除 ${summary.removed} 字`), 'screen readers hear the diff summary');
+    assert.ok(tab.props['aria-label'].includes('版本：'), 'existing accessible name prefix kept');
+  }
+  // A failed tab gets a warning badge instead of diff badges.
+  const client2 = loadClient();
+  const run2 = client2.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client2.pending[0].resolve(response([
+    { id: 'concise', label: '精准直给', prompt: rewritten, description: '', ok: true, issues: [] },
+    { id: 'structured', label: '结构清晰', prompt: '', description: '', ok: false, issues: [{ code: 'truncated', severity: 'error' }] },
+    { id: 'outcome', label: '目标导向', prompt: rewritten, description: '', ok: true, issues: [], warnings: [{ code: 'missing-numbers', tokens: [{ value: '30', kind: 'number' }] }, { code: 'length-inflated', limit: 50 }] },
+  ]));
+  await run2;
+  const h2 = createPanelHarness(client2, 'A', world);
+  const tabs2 = h2.buttons(h2.render()).filter((b) => b.props.role === 'tab');
+  assert.match(h2.text(tabs2[1]), /!1/, 'failed tab shows a warning badge');
+  assert.match(h2.text(tabs2[2]), /!2/, 'a tab with two warnings shows a warning badge with count');
+  assert.ok(tabs2[2].props.title.includes('2 项提醒'));
+});
+
+test('side-by-side compare view lists every version against the draft and lets the user pick a column', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  // concise and outcome settle; structured still pending while streaming.
+  const [concise, structured, outcome] = candidatesFor(draft);
+  const stream = createNdjsonStream();
+  client.pending[0].resolve(stream.response);
+  stream.push({ type: 'candidate', candidate: concise, model: 'p/m' }, { type: 'candidate', candidate: outcome, model: 'p/m' });
+  await tick(); await tick(); await tick();
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  // Switch to compare via its segmented button.
+  const compareBtn = harness.buttons(harness.render()).find((b) => harness.text(b) === '并排对比');
+  assert.ok(compareBtn, 'compare view toggle exists');
+  compareBtn.props.onClick();
+  let text = harness.text(harness.render());
+  assert.ok(text.includes('并排查看各版本相对原稿的差异'), 'compare hint shown');
+  assert.ok(text.includes('结构清晰'), 'pending column title shown');
+  assert.ok(text.includes('还在生成…'), 'pending column placeholder shown');
+  assert.ok(text.includes('精准直给：把 src/app.ts 的 retry 改成 3 次'), 'ready column shows its rewrite');
+  assert.ok(text.includes('目标导向：把 src/app.ts 的 retry 改成 3 次'), 'second ready column shows its rewrite');
+  // Pick the outcome column by clicking its header.
+  const cols = harness.buttons(harness.render()).filter((b) => b.props.className === 'dpc-colhead');
+  assert.equal(cols.length, 3);
+  cols[2].props.onClick();
+  assert.equal(client.recordFor('A').selected, 'outcome', 'column header selects that version');
+  // Finish the stream: structured is ready, compare still works and no pending placeholder remains.
+  stream.push({ type: 'candidate', candidate: structured, model: 'p/m' }, { type: 'done', ok: true, candidates: [concise, structured, outcome], model: 'p/m' });
+  stream.end();
+  await run;
+  text = harness.text(harness.render());
+  assert.ok(!text.includes('还在生成…'));
+  assert.ok(text.includes('结构清晰：把 src/app.ts 的 retry 改成 3 次'));
+  assert.ok(text.includes('当前版本'), 'current column marker shown');
+});
+
+test('keyboard: Alt+↑/↓ cycles versions, C cycles views, Enter adopts a stable version', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  // Alt+ArrowDown moves to the next version; Alt+ArrowUp moves back.
+  let result = client.dispatchKey({ key: 'ArrowDown', altKey: true });
+  assert.equal(result.prevented, true);
+  assert.equal(client.recordFor('A').selected, 'structured');
+  assert.equal(client.recordFor('A').focused, 'structured', 'keyboard switch counts as an explicit pick');
+  client.dispatchKey({ key: 'ArrowDown', altKey: true });
+  assert.equal(client.recordFor('A').selected, 'outcome');
+  client.dispatchKey({ key: 'ArrowUp', altKey: true });
+  assert.equal(client.recordFor('A').selected, 'structured');
+  // C cycles highlight -> plain -> compare -> highlight.
+  harness.render();
+  assert.equal(harness.buttons(harness.render()).find((b) => harness.text(b) === '改动高亮').props['aria-pressed'], 'true');
+  client.dispatchKey({ key: 'c' });
+  assert.equal(harness.buttons(harness.render()).find((b) => harness.text(b) === '纯文本').props['aria-pressed'], 'true', 'C switches to plain');
+  client.dispatchKey({ key: 'C' });
+  assert.equal(harness.buttons(harness.render()).find((b) => harness.text(b) === '并排对比').props['aria-pressed'], 'true', 'C again switches to compare');
+  client.dispatchKey({ key: 'c' });
+  assert.equal(harness.buttons(harness.render()).find((b) => harness.text(b) === '改动高亮').props['aria-pressed'], 'true', 'C wraps back to highlight');
+  // Typing shortcuts inside an editable element outside the panel is ignored.
+  harness.render();
+  const beforeOutside = harness.buttons(harness.render()).map((b) => [b.props.role ?? '', harness.text(b), b.props['aria-pressed']]);
+  result = client.dispatchKey({ key: 'c', target: { tagName: 'TEXTAREA' } });
+  assert.equal(result.prevented, false);
+  const afterOutside = harness.buttons(harness.render()).map((b) => [b.props.role ?? '', harness.text(b), b.props['aria-pressed']]);
+  assert.deepEqual(afterOutside, beforeOutside, 'C typed in an outside editor is not a shortcut');
+  // Enter on the panel body adopts the selected stable version.
+  result = client.dispatchKey({ key: 'Enter', target: { tagName: 'DIV' } });
+  assert.equal(result.prevented, true);
+  assert.equal(world.writes.length, 1, 'Enter wrote the chosen version');
+  assert.ok(String(world.writes[0].value).includes('结构清晰：把 src/app.ts 的 retry 改成 3 次'));
+  // Enter never overwrites a draft edited after generation: explicit click only.
+  const client2 = loadClient();
+  const world2 = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run2 = client2.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client2.pending[0].resolve(response(candidatesFor(draft)));
+  await run2;
+  world2.input = { draft: draft + '，另外加日志', draftRev: 2, phase: 'plain', occurrences: [], claim: undefined };
+  const harness2 = createPanelHarness(client2, 'A', world2);
+  harness2.render();
+  const blocked = client2.dispatchKey({ key: 'Enter', target: { tagName: 'DIV' } });
+  assert.equal(blocked.prevented, false);
+  assert.equal(world2.writes.length, 0, 'Enter does not overwrite a changed draft');
+  // The explicit "replace anyway" button still works.
+  const replaceAnyway = harness2.buttons(harness2.render()).find((b) => harness2.text(b) === '仍然替换当前内容');
+  replaceAnyway.props.onClick();
+  assert.equal(world2.writes.length, 1, 'explicit click still replaces');
+});
+
+test('Escape tucks the panel away even after keyboard shortcuts; Enter on a focused button is not an adopt shortcut', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  // Enter while a button has focus keeps native button activation: no shortcut adopt.
+  const onButton = client.dispatchKey({ key: 'Enter', target: { tagName: 'BUTTON' } });
+  assert.equal(onButton.prevented, false);
+  assert.equal(onButton.stopped, false, 'native button activation is not stopped by the panel');
+  assert.equal(world.writes.length, 0, 'no shortcut adopt happens');
+  // Alt+Arrow still switches versions from anywhere.
+  client.dispatchKey({ key: 'ArrowDown', altKey: true });
+  assert.equal(client.recordFor('A').selected, 'structured');
+  // Esc tucks away (keeps results and the background run).
+  const esc = client.dispatchKey({ key: 'Escape' });
+  assert.equal(esc.prevented, true);
+  assert.equal(client.recordFor('A').hidden, true);
+  assert.equal(client.recordFor('A').phase, 'done');
+  // React re-renders on the store change; the effect cleanup then removes the listeners.
+  harness.render();
+  assert.equal(client.recordFor('A').selected, 'structured', 'closed panel ignores shortcuts');
+  assert.equal(client.dispatchKey({ key: 'ArrowDown', altKey: true }).prevented, false);
+  assert.equal(client.dispatchKey({ key: 'c' }).prevented, false);
+});
+
+test('dialog is marked as a modal with an accessible live region and shortcut help', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  const tree = harness.render();
+  const all = [];
+  const collect = (n) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) { n.forEach(collect); return; } all.push(n); if (Array.isArray(n.props?.children)) n.props.children.forEach(collect); };
+  collect(tree);
+  const dialog = all.find((n) => n.props?.role === 'dialog');
+  assert.ok(dialog, 'dialog element rendered');
+  assert.equal(dialog.props['aria-modal'], 'true');
+  assert.equal(dialog.props.tabIndex, -1);
+  const text = harness.text(tree);
+  // The harness navigator is `{}` (unknown platform) -> falls back to Alt.
+  assert.ok(text.includes('快捷键（面板打开时）：Alt+↑/↓ 切换版本（随时可用，输入框内也生效）· Esc 收起 · C 轮换视图、Enter 采用当前版本（需焦点不在输入框，点一下面板即可）'), 'shortcut help is visible');
+  const shortcutLine = all.find((n) => n.props?.['aria-label'] === '键盘快捷键说明');
+  assert.ok(shortcutLine, 'shortcut line carries its accessible label');
+  const client2 = loadClient();
+  const run2 = client2.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client2.pending[0].resolve(response(candidatesFor(draft)));
+  await run2;
+  const world2 = { input: { draft: '', draftRev: 2, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const h2 = createPanelHarness(client2, 'A', world2);
+  const tree2 = h2.render();
+  // Live region carries the latest status/note text for screen readers.
+  const all2 = [];
+  const collect2 = (n) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) { n.forEach(collect2); return; } all2.push(n); if (Array.isArray(n.props?.children)) n.props.children.forEach(collect2); };
+  collect2(tree2);
+  const live = all2.find((n) => n.props?.['aria-live'] === 'polite');
+  assert.ok(live, 'polite live region exists');
+  assert.ok(h2.text(live).includes('3 个版本已生成'), 'live region announces completion');
+});
+
+test('i18n coverage: zh and en dictionaries expose identical keys and identical placeholders', () => {
+  const client = loadClient();
+  const { zh, en } = client.DICT;
+  const zhKeys = Object.keys(zh).sort();
+  const enKeys = Object.keys(en).sort();
+  assert.deepEqual(enKeys, zhKeys, 'en dictionary must mirror zh exactly');
+  const placeholders = (value) => [...String(value).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
+  for (const key of zhKeys) {
+    assert.ok(zh[key].trim() !== '' && en[key].trim() !== '', `non-empty value for ${key}`);
+    assert.equal(placeholders(en[key]), placeholders(zh[key]), `placeholder mismatch in ${key}`);
+  }
+  // Every static t('...') key used by the client exists in the dictionary.
+  const staticKeys = [...new Set([...SOURCE.matchAll(/\bt\('([a-z][a-z0-9.\-]+)'/g)].map((m) => m[1]))];
+  const derived = ['strategy.concise.label', 'strategy.structured.label', 'strategy.outcome.label', 'num.count', 'num.quantity', 'num.duration', 'num.percent', 'num.time', 'issue.model-failed'];
+  for (const key of staticKeys) {
+    if (derived.includes(key)) continue;
+    assert.ok(key in zh, `zh dictionary has key ${key}`);
+    assert.ok(key in en, `en dictionary has key ${key}`);
+  }
+});
+
+test('a broken progressive stream keeps the versions that already arrived and marks the rest retryable', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const [concise] = candidatesFor(draft);
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  const stream = createNdjsonStream();
+  client.pending[0].resolve(stream.response);
+  stream.push({ type: 'candidate', candidate: concise, model: 'p/m' });
+  await tick(); await tick(); await tick();
+  assert.equal(client.recordFor('A').candidates.concise.ok, true);
+  // The transport dies before the remaining strategies settle.
+  stream.push('{"type":"error","ok":false,"code":"network","message":"socket closed"}\n');
+  await tick(); await tick(); await tick();
+  const rec = client.recordFor('A');
+  assert.equal(rec.phase, 'done');
+  assert.equal(rec.busy, false);
+  assert.equal(rec.candidates.concise.ok, true, 'usable version survives the broken stream');
+  assert.equal(rec.candidates.structured.ok, false, 'unsettled strategy is marked failed, not stuck pending');
+  assert.equal(rec.candidates.outcome.ok, false);
+  assert.match(rec.note.text, /已保留 1 个可用版本/);
+  // The structured failure can now be retried alone; only that strategy is re-requested.
+  const retryPromise = client.retryCandidate('A', 'structured');
+  const retryReq = client.pending[1];
+  assert.deepEqual(retryReq.body.strategies, ['structured']);
+  retryReq.resolve(response([{ ...concise, id: 'structured', label: '结构清晰', prompt: '结构清晰：把 src/app.ts 的 retry 改成 3 次' }]));
+  await retryPromise;
+  assert.equal(client.recordFor('A').candidates.structured.ok, true);
+  // concise untouched, outcome still retryable.
+  assert.equal(client.recordFor('A').candidates.concise.prompt, concise.prompt);
+  assert.equal(client.recordFor('A').candidates.outcome.ok, false);
+});
+
+test('focus moves into the panel on open (when not editing) and returns to the opener on close', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  // Minimal DOM stub: the opener holds focus before open, the panel takes it.
+  const opener = { tagName: 'BUTTON', isConnected: true, focused: false, focus() { this.focused = true; } };
+  const tab = { tagName: 'BUTTON', isConnected: true, focused: false, focus() { this.focused = true; } };
+  const panelNode = {
+    contains: (n) => n === panelNode || n === tab,
+    querySelector: (sel) => (sel.includes('tabindex') ? tab : null),
+    querySelectorAll: () => [],
+    focus() { this.focused = true; },
+    focused: false,
+  };
+  client.sandbox.document = { activeElement: opener, body: { tagName: 'BODY' } };
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  const tree = harness.render();
+  const dialogs = [];
+  const walk = (n) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) { n.forEach(walk); return; } if (n.props?.role === 'dialog') dialogs.push(n); (Array.isArray(n.props?.children) ? n.props.children : []).forEach(walk); };
+  walk(tree);
+  assert.equal(dialogs.length, 1);
+  // The fake React does not assign ref.current for host elements: emulate that here.
+  const refObj = dialogs[0].props.ref;
+  refObj.current = panelNode;
+  // Close then reopen so the focus effect runs with the DOM node attached.
+  client.closeRun('A', { locale: 'zh' });
+  harness.render();
+  client.reopenRun('A');
+  client.sandbox.document.activeElement = opener;
+  harness.render();
+  assert.equal(tab.focused, true, 'focus lands on the first focusable control when opened from a non-editor');
+  client.closeRun('A', { locale: 'zh' });
+  harness.render();
+  assert.equal(opener.focused, true, 'focus returns to the opener when the panel closes');
+
+  // Tab is trapped inside the panel while open.
+  client.reopenRun('A');
+  harness.render();
+  const focusables = [{ focus() { this.focused = true; }, focused: false }, { focus() { this.focused = true; }, focused: false }];
+  panelNode.querySelectorAll = () => focusables;
+  client.sandbox.document.activeElement = focusables[1];
+  let tabEvent = client.dispatchKey({ key: 'Tab', target: focusables[1] });
+  assert.equal(tabEvent.prevented, true, 'Tab on the last focusable wraps');
+  assert.equal(focusables[0].focused, true, 'focus wraps to the first control');
+  client.sandbox.document.activeElement = focusables[0];
+  tabEvent = client.dispatchKey({ key: 'Tab', target: focusables[0], shiftKey: true });
+  assert.equal(tabEvent.prevented, true, 'Shift+Tab on the first focusable wraps');
+  assert.equal(focusables[1].focused, true, 'focus wraps to the last control');
+});
+
+test('diff highlighting is encoded twice: semantic ins/del plus visible +/− symbols', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  const tree = harness.render();
+  const all = [];
+  const collect = (n) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) { n.forEach(collect); return; } all.push(n); if (Array.isArray(n.props?.children)) n.props.children.forEach(collect); };
+  collect(tree);
+  const added = all.filter((n) => n.type === 'ins');
+  assert.ok(added.length > 0, 'added text is marked with <ins>');
+  for (const node of added) {
+    assert.ok(harness.text(node).startsWith('+'), 'added text carries a visible + prefix');
+    assert.ok(node.props['aria-label'].length > 0);
+  }
+  for (const node of added) assert.ok(node.props['aria-label'].includes('新增'));
+});
+
+
+// Regression for the "模型调用失败" report: in a real browser EVERY response
+// (plain JSON included) exposes a ReadableStream body, unlike the old test
+// fakes. These helpers mimic that.
+function plainJsonResponse(body, status = 200, contentType = 'application/json; charset=utf-8') {
+  const text = JSON.stringify(body);
+  const bytes = new TextEncoder().encode(text);
+  let sent = false;
+  return {
+    status,
+    headers: new Headers({ 'content-type': contentType }),
+    body: {
+      getReader() {
+        return {
+          async read() {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return { done: false, value: bytes };
+          },
+        };
+      },
+    },
+    async json() { return JSON.parse(text); },
+    async text() { return text; },
+  };
+}
+
+test('a plain JSON host response with a real ReadableStream body is parsed correctly (not mistaken for NDJSON)', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  const req = client.pending[0];
+  // Exactly what an older host (or the same host started before the upgrade) sends,
+  // but wrapped like a browser Response: status/headers/body.getReader(), no .json().
+  const text = JSON.stringify({ ok: true, candidates: candidatesFor(draft), model: 'p/m' });
+  const bytes = new TextEncoder().encode(text);
+  let sent = false;
+  req.resolve({
+    status: 200,
+    headers: new Headers({ 'content-type': 'application/json; charset=utf-8' }),
+    body: { getReader: () => ({ async read() { if (sent) return { done: true, value: undefined }; sent = true; return { done: false, value: bytes }; } }) },
+  });
+  await run;
+  const rec = client.recordFor('A');
+  assert.equal(rec.phase, 'done');
+  assert.equal(rec.note, null, 'no false model-failed');
+  assert.ok(STRATEGIES.every((s) => rec.candidates[s.id]?.ok === true), 'all three candidates arrive from plain JSON');
+});
+
+test('a JSON error response with a real stream body reports the real code, not a generic model failure', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  const text = JSON.stringify({ ok: false, error: { code: 'rate-limited', message: 'slow down' } });
+  const bytes = new TextEncoder().encode(text);
+  let sent = false;
+  client.pending[0].resolve({
+    status: 429,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    body: { getReader: () => ({ async read() { if (sent) return { done: true, value: undefined }; sent = true; return { done: false, value: bytes }; } }) },
+    json: async () => JSON.parse(text),
+  });
+  await run;
+  const rec = client.recordFor('A');
+  assert.equal(rec.phase, 'done');
+  assert.match(rec.note.text, /限流/, 'the real rate-limit message is surfaced');
+  assert.ok(!rec.note.text.includes('模型调用失败'));
+});
+
+test('a timeout/HTML error body with a real stream is reported as a failure, not misparsed silently', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  const bytes = new TextEncoder().encode('<html>gateway timeout</html>');
+  let sent = false;
+  client.pending[0].resolve({
+    status: 504,
+    headers: new Headers({ 'content-type': 'text/html' }),
+    body: { getReader: () => ({ async read() { if (sent) return { done: true, value: undefined }; sent = true; return { done: false, value: bytes }; } }) },
+    json: async () => { throw new SyntaxError('bad json'); },
+  });
+  await run;
+  const rec = client.recordFor('A');
+  assert.equal(rec.phase, 'done');
+  assert.ok(rec.note.tone === 'warn');
+  assert.match(rec.note.text, /超时|模型调用失败/);
+});
+
+test('a header-stripped NDJSON response still works through line-by-line fallback', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const [concise, structured, outcome] = candidatesFor(draft);
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  const ndjson = [
+    JSON.stringify({ type: 'candidate', candidate: concise, model: 'p/m' }),
+    JSON.stringify({ type: 'candidate', candidate: structured, model: 'p/m' }),
+    JSON.stringify({ type: 'candidate', candidate: outcome, model: 'p/m' }),
+    JSON.stringify({ type: 'done', ok: true, candidates: [concise, structured, outcome], model: 'p/m' }),
+  ].join('\n') + '\n';
+  const bytes = new TextEncoder().encode(ndjson);
+  let sent = false;
+  client.pending[0].resolve({
+    status: 200,
+    headers: new Headers({ 'content-type': 'text/plain' }),
+    body: { getReader: () => ({ async read() { if (sent) return { done: true, value: undefined }; sent = true; return { done: false, value: bytes }; } }) },
+  });
+  await run;
+  const rec = client.recordFor('A');
+  assert.equal(rec.phase, 'done');
+  assert.equal(rec.note, null);
+  assert.ok(STRATEGIES.every((s) => rec.candidates[s.id]?.ok === true));
+});
+
+test('host wire codes map to the right user-facing messages (model-timeout, payload-too-large)', () => {
+  const client = loadClient();
+  const { zh } = client.DICT;
+  assert.ok(zh['issue.timeout'].includes('超时'));
+  assert.ok(zh['issue.draft-too-long'].includes('草稿太长'));
+  // An NDJSON error event with the host's wire code must not fall back to the generic text.
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  const stream = createNdjsonStream();
+  client.pending[0].resolve(stream.response);
+  stream.push({ type: 'error', ok: false, code: 'model-timeout', message: 'timed out' });
+  stream.end();
+  return run.then(async () => {
+    await tick(); await tick();
+    const rec = client.recordFor('A');
+    assert.equal(rec.phase, 'done');
+    assert.match(rec.note.text, /模型响应超时/);
+    assert.ok(!rec.note.text.includes('模型调用失败'), 'not collapsed into the generic failure');
+  });
+});
+
+
+// Regression for "closing the panel made the Optimize button disappear until
+// switching sessions": the toast snapshot handed to useSyncExternalStore was a
+// fresh object per call, so React looped until its error boundary unmounted the
+// toolbar entry. Snapshot identity must be stable while the toast is unchanged.
+test('toast snapshots are referentially stable, so the button survives showing a toast (React useSyncExternalStore invariant)', async () => {
+  const client = loadClient();
+  const entries = mount(client);
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  // Close the panel: this is what produced the actionable toast.
+  client.closeRun('A', { locale: 'zh' });
+  const first = client.toastEntryOf('A');
+  const second = client.toastEntryOf('A');
+  assert.ok(first !== null);
+  assert.equal(first, second, 'same toast => same snapshot object');
+  assert.equal(Object.isFrozen(first), true, 'snapshot is immutable');
+  assert.equal(first.action, '撤销收起');
+
+  // Render the toolbar button with React's strict snapshot invariant enabled.
+  client.hookRuntime.current = { strictSnapshots: true, useEffect() {}, useRef: (v) => ({ current: v }), useState: (v) => [v, () => {}] };
+  const buttonProps = {
+    sessionId: 'A',
+    useInput: (selector) => selector({ draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }),
+    useProjection: () => undefined,
+    inputActions: { setDraft: () => {} },
+  };
+  let text;
+  assert.doesNotThrow(() => { text = renderEntry(entries['conversation.input.right'], buttonProps).join(''); });
+  assert.ok(text.includes('重新打开优化结果'), 'the Optimize/reopen button is still rendered after closing the panel');
+  assert.ok(text.includes('已收起优化面板'), 'the toast is shown');
+  assert.ok(text.includes('撤销收起'), 'the toast action is offered');
+  assert.equal(client.hookRuntime.current.strictSnapshots, true);
+
+  // A second render without a store change reuses the same snapshot.
+  const third = client.toastEntryOf('A');
+  assert.equal(third, first);
+  // Once the action runs, the snapshot becomes null (a real store change).
+  client.runToastAction('A');
+  assert.equal(client.toastEntryOf('A'), null);
+  // A new toast is a new object.
+  client.showToast('A', '提示');
+  const fresh = client.toastEntryOf('A');
+  assert.ok(fresh !== null && fresh !== first);
+  assert.equal(fresh.action, null, 'plain hints expose action: null');
+  assert.equal(client.toastEntryOf('A'), fresh);
+  client.clearToast('A');
+  client.hookRuntime.current = null;
+});
+
+test('button stays rendered with the sent-closed toast (auto-close path) under strict snapshot checks', async () => {
+  const client = loadClient();
+  const entries = mount(client);
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  // Simulate the confirmed-send path producing the reopen toast.
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  client.finishOnSend('A', 'zh');
+  assert.equal(client.recordFor('A').hidden, true);
+  const entry = client.toastEntryOf('A');
+  assert.equal(entry.action, '撤销收起');
+  assert.equal(client.toastEntryOf('A'), entry);
+  client.hookRuntime.current = { strictSnapshots: true, useEffect() {}, useRef: (v) => ({ current: v }), useState: (v) => [v, () => {}] };
+  const props = { sessionId: 'A', useInput: (selector) => selector({ draft: '', draftRev: 2, phase: 'plain', occurrences: [], claim: undefined }), useProjection: () => undefined, inputActions: { setDraft: () => {} } };
+  let text;
+  assert.doesNotThrow(() => { text = renderEntry(entries['conversation.input.right'], props).join(''); });
+  assert.ok(text.includes('重新打开优化结果'), 'button remains after send-auto-close toast');
+  assert.ok(text.includes('已发送，优化面板已收起'));
+  client.hookRuntime.current = null;
+});
+
+test('warning strip uses human-readable titles, kinds and advice for all warning codes', async () => {
+  const client = loadClient();
+  const draft = '参考 README，说明接口 3 次重试';
+  const { buildCandidate, STRATEGIES: ENGINE_STRATEGIES } = await import('../engine/index.js');
+  // Real engine candidate: invented URL token -> new-concrete-tokens, longer -> maybe inflated; ensure it is ok=true with warnings.
+  const candidate = buildCandidate(ENGINE_STRATEGIES[0], draft, JSON.stringify({ prompt: '参考 README，说明接口 3 次重试。请访问 https://invented.example/docs 获取更多细节。'.repeat(6) }), { locale: 'zh' });
+  assert.equal(candidate.ok, true);
+  assert.ok(candidate.warnings.some((w) => w.code === 'new-concrete-tokens'));
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response([candidate, { ...candidate, id: 'structured' }, { ...candidate, id: 'outcome' }]));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  const collapsed = harness.text(harness.render());
+  assert.ok(collapsed.includes('点开核对'), 'collapsed summary invites review');
+  assert.ok(!collapsed.includes('warn.'), 'no raw i18n key leaks into the UI');
+  harness.buttons(harness.render()).find((b) => b.props['aria-expanded'] !== undefined).props.onClick();
+  const expanded = harness.text(harness.render());
+  assert.ok(expanded.includes('多出了原稿没有的内容'), 'title is plain language');
+  assert.ok(!expanded.includes('warn.'), 'no raw key after expanding');
+  assert.ok(expanded.includes('https://invented.example/docs'), 'added token is shown as evidence');
+  assert.ok(expanded.includes('（链接）'), 'token kind is labelled in words');
+  assert.ok(expanded.includes('这只是提醒，不会阻止你使用这一版'), 'advice clarifies warnings are non-blocking');
+});
+
+test('dynamic warning/kind i18n keys exist in both languages', () => {
+  const client = loadClient();
+  const { zh, en } = client.DICT;
+  for (const code of ['missing-numbers', 'new-concrete-tokens', 'length-inflated']) {
+    const suffix = code === 'new-concrete-tokens' ? 'new-tokens' : code === 'length-inflated' ? 'inflated' : code;
+    assert.ok(`warn.title.${suffix}` in zh, `zh warn.title.${suffix}`);
+    assert.ok(`warn.title.${suffix}` in en, `en warn.title.${suffix}`);
+  }
+  assert.ok('warn.title.unknown' in zh || 'warn.unknown' in zh);
+  for (const kind of ['path', 'filename', 'code', 'code-block', 'url', 'version', 'variable', 'mention', 'command', 'identifier']) {
+    assert.ok(`kind.${kind}` in zh, `zh kind.${kind}`);
+    assert.ok(`kind.${kind}` in en, `en kind.${kind}`);
+  }
+  for (const cat of ['count', 'quantity', 'duration', 'percent', 'time']) {
+    assert.ok(`num.${cat}` in zh && `num.${cat}` in en);
+  }
+});
+
+
+// --------------------------------------- shortcut hint: platform-aware label
+test('shortcut hint prints Option on macOS and Alt elsewhere; the handler still keys off altKey', async () => {
+  const client = loadClient();
+  const cases = [
+    ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36', 'MacIntel', 'Option'],
+    ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', 'Win32', 'Alt'],
+    ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36', 'Linux x86_64', 'Alt'],
+    ['', '', 'Alt'],
+  ];
+  for (const [ua, platform, expected] of cases) {
+    assert.equal(client.modifierLabel(ua), expected, `label for ${platform || 'empty'}`);
+  }
+  assert.equal(client.modifierLabel('Mozilla/5.0 (Macintosh…)'), 'Option');
+  assert.equal(client.modifierLabel('Mozilla/5.0 (Windows NT 10.0…)'), 'Alt');
+
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  // 1) macOS navigator -> hint says Option; option+arrow (altKey) works both ways.
+  client.sandbox.navigator = { platform: 'MacIntel', userAgent: 'Macintosh' };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  let text = harness.text(harness.render());
+  assert.ok(text.includes('快捷键（面板打开时）：Option+↑/↓ 切换版本'), 'macOS hint says Option');
+  assert.ok(!text.includes('Alt+↑/↓'), 'macOS hint does not say Alt');
+  assert.ok(text.includes('（随时可用，输入框内也生效）· Esc 收起 · C 轮换视图、Enter 采用当前版本（需焦点不在输入框，点一下面板即可）'));
+  // macOS Option+ArrowDown arrives as altKey=true, key='ArrowDown'.
+  client.dispatchKey({ key: 'ArrowDown', altKey: true });
+  assert.equal(client.recordFor('A').selected, 'structured', 'Option+ArrowDown switches version on macOS');
+  client.dispatchKey({ key: 'ArrowUp', altKey: true });
+  assert.equal(client.recordFor('A').selected, 'concise');
+
+  // English locale on macOS.
+  const en2 = loadClient();
+  en2.sandbox.navigator = { platform: 'MacIntel', userAgent: 'Macintosh' };
+  const runEn = en2.startRun({ draft, rev: 1, model: MODEL, locale: 'en', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  en2.pending[0].resolve(response(candidatesFor(draft)));
+  await runEn;
+  const hEn = createPanelHarness(en2, 'A', { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [], locale: 'en' });
+  const enText = hEn.text(hEn.render());
+  assert.ok(enText.includes('Shortcuts (panel open): Option+↑/↓ switch version (always available, even in the composer) · Esc tuck away · C cycle views, Enter use current version (focus must be outside the composer — click the panel once)'), 'English hint on macOS says Option');
+
+  // 2) Windows navigator -> hint says Alt.
+  const win = loadClient();
+  win.sandbox.navigator = { platform: 'Win32', userAgent: 'Windows' };
+  const runWin = win.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  win.pending[0].resolve(response(candidatesFor(draft)));
+  await runWin;
+  const hWin = createPanelHarness(win, 'A', world);
+  const winText = hWin.text(hWin.render());
+  assert.ok(winText.includes('快捷键（面板打开时）：Alt+↑/↓ 切换版本'), 'Windows hint says Alt');
+  assert.ok(!winText.includes('Option+↑/↓'));
+  win.dispatchKey({ key: 'ArrowDown', altKey: true });
+  assert.equal(win.recordFor('A').selected, 'structured', 'Alt+ArrowDown switches version on Windows');
+});
+
+test('Plan A: Alt/Option+↑/↓ switches versions from inside the composer without clicking the panel; C and Enter stay native to the editor', () => {
+  const client = loadClient();
+  const { zh, en } = client.DICT;
+  assert.equal(zh['panel.shortcuts'], '快捷键（面板打开时）：{mod}+↑/↓ 切换版本（随时可用，输入框内也生效）· Esc 收起 · C 轮换视图、Enter 采用当前版本（需焦点不在输入框，点一下面板即可）');
+  assert.equal(en['panel.shortcuts'], 'Shortcuts (panel open): {mod}+↑/↓ switch version (always available, even in the composer) · Esc tuck away · C cycle views, Enter use current version (focus must be outside the composer — click the panel once)');
+  // The hint names the platform-specific modifier and keeps the existing readable clauses.
+  assert.ok(zh['panel.shortcuts'].includes('{mod}+↑/↓'));
+  assert.ok(en['panel.shortcuts'].includes('{mod}+↑/↓'));
+
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  return run.then(() => {
+    const harness = createPanelHarness(client, 'A', world);
+    harness.render();
+    // Focus is still in the DSH composer (an editable element OUTSIDE the panel):
+    // no mouse click on the panel yet — Option/Alt+ArrowDown must already work.
+    const composer = { tagName: 'DIV', isContentEditable: true };
+    let r = client.dispatchKey({ key: 'ArrowDown', altKey: true, target: composer });
+    assert.equal(r.prevented, true, 'the chord is consumed so the editor does not also act on it');
+    assert.equal(r.stopped, true, 'the editor never sees it (no caret jump)');
+    assert.equal(client.recordFor('A').selected, 'structured', 'Alt/Option+ArrowDown switches version straight from the composer');
+    assert.equal(client.recordFor('A').focused, 'structured', 'it counts as an explicit pick');
+    client.dispatchKey({ key: 'ArrowDown', altKey: true, target: { tagName: 'INPUT' } });
+    assert.equal(client.recordFor('A').selected, 'outcome', 'works from a plain INPUT too');
+    client.dispatchKey({ key: 'ArrowUp', altKey: true, target: { tagName: 'TEXTAREA' } });
+    assert.equal(client.recordFor('A').selected, 'structured', 'works from a TEXTAREA too');
+    // Alt+Arrow without the panel-open effect? The panel is open here and stays so.
+    assert.equal(client.recordFor('A').hidden, false);
+    // Alt+↑/↓ while an IME composition is in progress is NOT hijacked.
+    const before = client.recordFor('A').selected;
+    client.dispatchKey({ key: 'ArrowDown', altKey: true, target: composer, isComposing: true });
+    assert.equal(client.recordFor('A').selected, before, 'IME composition keeps its keys');
+    // C and Enter typed into the composer remain native typing / native send:
+    // the panel does not intercept them (no literal "c" swallowed, no accidental adopt).
+    harness.render();
+    const beforeOutside = harness.buttons(harness.render()).map((b) => [b.props.role ?? '', harness.text(b), b.props['aria-pressed']]);
+    r = client.dispatchKey({ key: 'c', target: { tagName: 'TEXTAREA' } });
+    assert.equal(r.prevented, false, 'C in the composer is plain typing');
+    r = client.dispatchKey({ key: 'Enter', target: { tagName: 'DIV', isContentEditable: true } });
+    assert.equal(r.prevented, false, 'Enter in the composer is native send');
+    assert.equal(world.writes.length, 0, 'nothing was adopted by the shortcuts');
+    const afterOutside = harness.buttons(harness.render()).map((b) => [b.props.role ?? '', harness.text(b), b.props['aria-pressed']]);
+    assert.deepEqual(afterOutside, beforeOutside, 'view did not change from C typed in the editor');
+    // Once focus is outside any editor (panel clicked / not in composer), C and Enter work as before.
+    harness.render();
+    r = client.dispatchKey({ key: 'c', target: { tagName: 'DIV' } });
+    assert.equal(r.prevented, true);
+    assert.equal(harness.buttons(harness.render()).find((b) => harness.text(b) === '纯文本').props['aria-pressed'], 'true', 'C works when focus is outside the editor');
+    r = client.dispatchKey({ key: 'Enter', target: { tagName: 'DIV' } });
+    assert.equal(r.prevented, true, 'Enter adopts when focus is outside the editor');
+    assert.equal(world.writes.length, 1);
+  });
+});
+
+// ------------------------------------------ UX leftovers: semantic badges, row compare, handoff, undo-close
+test('engine semanticDiff reports added/removed concrete kinds; client shows semantic chips next to count badges', async () => {
+  const { semanticDiff, buildCandidate, STRATEGIES: ENGINE_STRATEGIES } = await import('../engine/index.js');
+  const draft = '把 src/app.ts 的 retry 改成 3 次，参考 README';
+  assert.deepEqual(semanticDiff(draft, '把 src/app.ts 的 retry 改成 3 次，参考 README'), { added: [], removed: [] });
+  const sd = semanticDiff(draft, '把 src/app.ts 的 retry 改成 3 次并请求 https://example.com/docs 与 https://example.com/b，配置文件 config/retry.json');
+  assert.deepEqual(sd.added, [{ kind: 'url', count: 2 }, { kind: 'path', count: 1 }]);
+  const removed = semanticDiff(draft, '把 retry 改成 3 次，参考 README');
+  assert.ok(removed.removed.some((f) => f.kind === 'path'), 'dropped path is reported');
+
+  const client = loadClient();
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  // Candidate produced by the real engine carries `semantic`.
+  const candidate = buildCandidate(ENGINE_STRATEGIES[0], draft, JSON.stringify({ prompt: '把 src/app.ts 的 retry 改成 3 次并请求 https://example.com/docs 与 https://example.com/b，配置文件 config/retry.json' }), { locale: 'zh' });
+  assert.ok(candidate.semantic.added.some((f) => f.kind === 'url'));
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response([candidate, { ...candidate, id: 'structured' }, { ...candidate, id: 'outcome' }]));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  const text = harness.text(harness.render());
+  assert.ok(text.includes('+新增：链接×2、路径'), 'semantic chip names concrete added kinds');
+  // A candidate from an older host (no `semantic` field) falls back to a local scan.
+  const client2 = loadClient();
+  const run2 = client2.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  const legacy = { id: 'concise', label: '精准直给', description: '', ok: true, issues: [], prompt: '把 src/app.ts 的 retry 改成 3 次并请求 https://legacy.example/docs' };
+  client2.pending[0].resolve(response([legacy, { ...legacy, id: 'structured', prompt: '把 src/app.ts 的 retry 改成若干次' }, { ...legacy, id: 'outcome' }]));
+  await run2;
+  const h2 = createPanelHarness(client2, 'A', world);
+  const t2 = h2.text(h2.render());
+  assert.ok(t2.includes('+新增：路径、链接'), 'legacy candidate still gets a semantic chip from the local scan');
+});
+
+test('compare view is row-aligned: draft and each version share paragraph rows, with per-row diff + semantic chips in the header', async () => {
+  const client = loadClient();
+  const draft = '第一段：把 src/app.ts 的 retry 改成 3 次。\n\n第二段：补充超时处理。';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const make = (prompt) => ({ id: 'concise', label: '精准直给', description: '', ok: true, issues: [], prompt });
+  const c1 = make('第一段：把 src/app.ts 的 retry 改成 3 次。\n\n第二段：补充超时处理，并参考 https://example.com/guide。');
+  const c2 = make('第一段：把 src/app.ts 的 retry 改成 3 次并加日志。\n\n第二段：补充超时处理。\n\n第三段：新增单元测试。');
+  const c3 = make('合并成一段，不再分节，但保留 src/app.ts 与 3 次。');
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response([{ ...c1, semantic: { added: [{ kind: 'url', count: 1 }], removed: [] } }, { ...c2, id: 'structured' }, { ...c3, id: 'outcome' }]));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  harness.buttons(harness.render()).find((b) => harness.text(b) === '并排对比').props.onClick();
+  const tree = harness.render();
+  const all = [];
+  const collect = (n) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) { n.forEach(collect); return; } all.push(n); if (Array.isArray(n.props?.children)) n.props.children.forEach(collect); };
+  collect(tree);
+  const table = all.find((n) => n.props?.role === 'table');
+  assert.ok(table, 'compare renders a table role');
+  assert.equal(table.props['aria-colcount'], 4, 'draft + 3 versions');
+  assert.equal(table.props['aria-rowcount'], 4, 'header + 3 paragraph rows (max of draft 2 / c1 2 / c2 3 / c3 1)');
+  const rows = all.filter((n) => n.props?.role === 'row');
+  assert.equal(rows.length, 4, 'header row + data rows');
+  const dataRows = rows.filter((r) => r.props['data-row'] !== undefined);
+  // Row 0: draft paragraph 1 + version paragraph 1 of each column.
+  const row0 = dataRows[0];
+  const row0Text = harness.text(row0);
+  assert.ok(row0Text.includes('第一段：把 src/app.ts 的 retry 改成 3 次。'), 'draft paragraph shown in row 0');
+  assert.ok(row0Text.includes('加日志'), 'c2 paragraph 1 in row 0');
+  // Row 1: draft paragraph 2 + c1 paragraph 2 (with its added URL) + c2 paragraph 2.
+  const row1 = dataRows[1];
+  const row1Text = harness.text(row1);
+  assert.ok(row1Text.includes('第二段：补充超时处理'), 'draft paragraph 2 in row 1');
+  assert.ok(row1Text.includes('https://example.com/guide'), 'c1 paragraph 2 in row 1');
+  // Row 2 exists only for c2's third paragraph; draft cell and c1 cell are empty.
+  const row2 = dataRows[2];
+  assert.ok(harness.text(row2).includes('第三段：新增单元测试'), 'c2 extra paragraph has its own row');
+  const emptyCells = all.filter((n) => n.props?.['data-empty'] === 'true');
+  assert.ok(emptyCells.length >= 2, 'columns without a paragraph in that row are marked empty');
+  // Per-row diff highlighting: row 0 c2 adds 并加日志 as an <ins> with + prefix.
+  const ins = all.filter((n) => n.type === 'ins');
+  assert.ok(ins.some((n) => harness.text(n).includes('+') && harness.text(n).includes('加日志')), 'per-row diff highlights the added text');
+  // Header carries semantic chip for c1 (URL added) and 当前版本 marker on the selected column.
+  const header = rows[0];
+  const headerText = harness.text(header);
+  assert.ok(headerText.includes('当前版本'), 'selected column marked in header');
+  assert.ok(headerText.includes('+新增：链接'), 'semantic chip shown in compare header for c1');
+  // Clicking a column header still selects that version.
+  const colHeads = harness.buttons(harness.render()).filter((b) => b.props.className === 'dpc-colhead');
+  assert.equal(colHeads.length, 3);
+  colHeads[2].props.onClick();
+  assert.equal(client.recordFor('A').selected, 'outcome');
+  // Semantic-only badge on tabs does not replace +n/−n count badges.
+  const tabText = harness.text(harness.buttons(harness.render()).find((b) => b.props.role === 'tab' && harness.text(b).includes('精准直给')));
+  assert.ok(tabText.includes('+新增：链接'));
+});
+
+test('undo-close: toast action is 撤销收起 and restores the tucked-away panel for both manual close and send auto-close', async () => {
+  const client = loadClient();
+  const { recordFor, startRun, closeRun, reopenRun, finishOnSend, undoClose, toastEntryOf, runToastAction, pending } = client;
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const run = startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  // manual close
+  closeRun('A', { locale: 'zh' });
+  let rec = recordFor('A');
+  assert.equal(rec.hidden, true);
+  assert.equal(rec.closedBy, 'manual', 'closedBy records how it was hidden');
+  assert.equal(toastEntryOf('A').action, '撤销收起');
+  runToastAction('A');
+  rec = recordFor('A');
+  assert.equal(rec.hidden, false, 'undo-close reopened the panel');
+  assert.equal(rec.closedBy, null);
+  assert.equal(pending.length, 1, 'undo-close never re-requests');
+  // send auto-close
+  finishOnSend('A', 'zh');
+  rec = recordFor('A');
+  assert.equal(rec.hidden, true);
+  assert.equal(rec.closedBy, 'send');
+  assert.equal(rec.sent, true);
+  assert.equal(toastEntryOf('A').action, '撤销收起');
+  undoClose('A');
+  rec = recordFor('A');
+  assert.equal(rec.hidden, false);
+  assert.equal(rec.closedBy, null);
+  assert.equal(rec.sent, true, 'sent stays true after reopening (it was really sent)');
+  assert.equal(pending.length, 1);
+  // explicit cancel: nothing to undo
+  closeRun('A', { locale: 'zh' });
+  const runB = startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'B', origin: { text: draft, references: [] } });
+  client.cancelRun('B', 'zh');
+  undoClose('B');
+  assert.equal(recordFor('B').phase, 'idle', 'cancelled run cannot be reopened by undo-close');
+  await runB;
+});
+
+test('reopened-after-send panel explains the handoff, does not report a false stale draft, and blocks replace only while a send is in flight', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  // Send confirmed: composer emptied.
+  world.input = { draft, draftRev: 2, phase: 'sending', occurrences: [], claim: undefined };
+  harness.render();
+  world.input = { draft: '', draftRev: 3, phase: 'plain', occurrences: [], claim: undefined };
+  harness.render();
+  await tick();
+  assert.equal(client.recordFor('A').hidden, true);
+  client.reopenRun('A');
+  let text = harness.text(harness.render());
+  assert.ok(text.includes('草稿已发送给模型。下面的改写可继续查看、复制或重新生成'), 'handoff notice explains what the results are for now: ' + text.slice(0, 400));
+  assert.ok(!text.includes('草稿已变，之前的结果可能不再对应现在的文字'), 'empty composer after send is not a user edit');
+  assert.ok(!text.includes('把原草稿放回输入框'), 'no lost-draft warning after a real send');
+  // While a new send is in flight, replace is withheld (the composer is being submitted).
+  world.input = { draft: '新的草稿', draftRev: 4, phase: 'sending', occurrences: [], claim: undefined };
+  harness.render();
+  let labels = harness.buttons(harness.render()).map((b) => harness.text(b)).filter(Boolean);
+  assert.ok(!labels.includes('用这一版替换输入框') && !labels.includes('仍然替换当前内容'), 'replace is withheld while a send is in flight');
+  // That second send is rejected: the draft is retained; the user may now
+  // deliberately replace it (explicit stale-confirm label, never auto-sent).
+  world.input = { draft: '新的草稿', draftRev: 5, phase: 'plain', occurrences: [], claim: undefined };
+  harness.render();
+  text = harness.text(harness.render());
+  assert.ok(text.includes('仍然替换当前内容'), 'after the rejected send, the version can be deliberately applied');
+  assert.ok(!text.includes('把原草稿放回输入框'));
+});
+
+test('send watch: mounting while a send/command is already frozen captures that baseline and closes on commit', () => {
+  const client = loadClient();
+  const { createSubmitWatch } = client;
+  // Panel opens mid ordinary send: baseline captured at begin.
+  const w = createSubmitWatch();
+  w.begin('A', 'sending', undefined, '原草稿');
+  assert.equal(w.observe('sending', '原草稿'), false, 'still in flight');
+  assert.equal(w.observe('plain', ''), true, 'commit after the mid-flight mount is reported');
+  assert.equal(w.observe('plain', ''), false, 'reported once');
+  // Suffix typing during flight keeps a tail; commit still detected.
+  const s = createSubmitWatch();
+  s.begin('A', 'sending', undefined, '原草稿');
+  assert.equal(s.observe('plain', '原草稿 补一句'), true, 'kept suffix differs from the sent snapshot -> committed');
+  // A failed send keeps the draft: not reported.
+  const f = createSubmitWatch();
+  f.begin('A', 'sending', undefined, '原草稿');
+  assert.equal(f.observe('plain', '原草稿'), false, 'draft retained means rejected/failed');
+  // Slash command: adjudicating -> submitting -> plain with command line cleared.
+  const c = createSubmitWatch();
+  c.begin('A', 'adjudicating', undefined, '/goal 做个事情');
+  assert.equal(c.observe('submitting', '/goal 做个事情'), false);
+  assert.equal(c.observe('plain', ''), true, 'slash-command commit is reported');
+  // Mounted mid adjudication baseline.
+  const c2 = createSubmitWatch();
+  c2.begin('A', 'adjudicating', undefined, '/goal 做个事情');
+  assert.equal(c2.observe('submitting', '/goal 做个事情'), false);
+  assert.equal(c2.observe('plain', ''), true);
+});
+
+test('panel auto-closes on the slash-command submit path and on a typed-during-flight suffix commit', async () => {
+  // Slash command: adjudicating -> submitting -> plain cleared.
+  const client = loadClient();
+  const draft = '/goal 把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  const harness = createPanelHarness(client, 'A', world);
+  harness.render();
+  for (const phase of ['adjudicating', 'submitting']) {
+    world.input = { draft, draftRev: 2, phase, occurrences: [], claim: phase === 'submitting' ? { token: '/goal ' } : undefined };
+    harness.render();
+    await tick();
+    assert.equal(client.recordFor('A').hidden, false, `panel still open during ${phase}`);
+  }
+  world.input = { draft: '', draftRev: 3, phase: 'plain', occurrences: [], claim: undefined };
+  harness.render();
+  await tick();
+  assert.equal(client.recordFor('A').hidden, true, 'slash-command commit auto-closes the panel');
+  assert.equal(client.recordFor('A').sent, true);
+
+  // Typed-during-flight suffix: draft is not empty but differs from the sent snapshot.
+  const c2 = loadClient();
+  const input2 = { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined };
+  const w2 = { input: input2, writes: [] };
+  const r2 = c2.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  c2.pending[0].resolve(response(candidatesFor(draft)));
+  await r2;
+  const h2 = createPanelHarness(c2, 'A', w2);
+  h2.render();
+  w2.input = { draft, draftRev: 2, phase: 'sending', occurrences: [], claim: undefined };
+  h2.render();
+  w2.input = { draft: `${draft} 再补一句`, draftRev: 3, phase: 'plain', occurrences: [], claim: undefined };
+  h2.render();
+  await tick();
+  assert.equal(c2.recordFor('A').hidden, true, 'suffix commit still confirms the send and tucks the panel away');
+  assert.equal(c2.recordFor('A').sent, true);
+  // Reopen: handoff notice shown; the remaining suffix is treated as the user's new draft.
+  c2.reopenRun('A');
+  const text = h2.text(h2.render());
+  assert.ok(text.includes('草稿已发送给模型'), 'handoff notice after a suffix commit');
+  assert.ok(!text.includes('把原草稿放回输入框'));
+});
+
+test('while versions are still generating the tabpanel is marked aria-busy; it clears when done', async () => {
+  const client = loadClient();
+  const draft = '把 src/app.ts 的 retry 改成 3 次';
+  const world = { input: { draft, draftRev: 1, phase: 'plain', occurrences: [], claim: undefined }, writes: [] };
+  const harness = createPanelHarness(client, 'A', world);
+  const run = client.startRun({ draft, rev: 1, model: MODEL, locale: 'zh', strategies: STRATEGIES, sessionId: 'A', origin: { text: draft, references: [] } });
+  // While running, world.input must have phase plain; panel opens because busy.
+  let tree = harness.render();
+  const findPanel = (node) => {
+    const all = [];
+    const collect = (n) => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) { n.forEach(collect); return; } all.push(n); if (Array.isArray(n.props?.children)) n.props.children.forEach(collect); };
+    collect(node);
+    return all.find((n) => n.props?.['id'] === 'dpc-tabpanel');
+  };
+  let tabpanel = findPanel(tree);
+  assert.ok(tabpanel, 'panel is open while generating');
+  assert.equal(tabpanel.props['aria-busy'], 'true', 'aria-busy set while generating');
+  client.pending[0].resolve(response(candidatesFor(draft)));
+  await run;
+  tree = harness.render();
+  tabpanel = findPanel(tree);
+  assert.equal(tabpanel.props['aria-busy'], undefined, 'aria-busy cleared after completion');
 });

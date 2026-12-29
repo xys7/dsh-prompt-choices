@@ -231,3 +231,71 @@ test('recent context skips the draft being optimized and keeps both ends of long
   const unrelated = await readRecentTurns(ctx, 's1', '另一段草稿');
   assert.equal(unrelated.length, 3);
 });
+
+test('stream:true answers as NDJSON: each candidate arrives as soon as its strategy settles', async () => {
+  // structured waits until the test releases it; concise and outcome finish first.
+  let releaseStructured;
+  const gate = new Promise((resolve) => { releaseStructured = resolve; });
+  const llm = fakeLlm(async (options) => {
+    const prompt = options.messages[0].content[0].text;
+    const isStructured = !prompt.includes('subtraction') && !prompt.includes('outcome');
+    if (options.system.includes('engineering task brief')) await gate;
+    return { text: JSON.stringify({ prompt: `写一个稳定排序（${isStructured ? 'B' : options.system.includes('subtraction') ? 'A' : 'C'}）` }) };
+  });
+  await withServer(ctxWith(llm), {}, async (base) => {
+    const response = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ draft: '写个稳定排序', model: MODEL, stream: true }) });
+    assert.equal(response.status, 200);
+    assert.ok(response.headers.get('content-type').includes('application/x-ndjson'));
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    const events = [];
+    // Read until the first candidate event arrives (while 'structured' is still blocked).
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let at;
+      while ((at = buffer.indexOf('\n')) >= 0) {
+        events.push(JSON.parse(buffer.slice(0, at)));
+        buffer = buffer.slice(at + 1);
+      }
+      if (events.some((e) => e.type === 'candidate')) break;
+    }
+    assert.ok(events.length >= 1, 'at least one progressive event arrived before the slow strategy finished');
+    assert.equal(events[0].type, 'candidate');
+    assert.ok(['concise', 'outcome'].includes(events[0].candidate.id));
+    assert.equal(events[0].candidate.ok, true);
+    // Now release the slow strategy and collect the rest.
+    releaseStructured();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let at;
+      while ((at = buffer.indexOf('\n')) >= 0) {
+        events.push(JSON.parse(buffer.slice(0, at)));
+        buffer = buffer.slice(at + 1);
+      }
+    }
+    const candidates = events.filter((e) => e.type === 'candidate').map((e) => e.candidate.id);
+    assert.equal(candidates.length, 3);
+    assert.deepEqual([...candidates].sort(), ['concise', 'outcome', 'structured']);
+    const last = events[events.length - 1];
+    assert.equal(last.type, 'done');
+    assert.equal(last.ok, true);
+    assert.equal(last.candidates.length, 3);
+    assert.equal(last.model, 'deepseek-account/deepseek-v4-flash');
+  });
+});
+
+test('plain JSON mode stays the default (no stream flag) and is unchanged', async () => {
+  const llm = fakeLlm(async () => ({ text: '{"prompt":"写一个稳定排序"}' }));
+  await withServer(ctxWith(llm), {}, async (base) => {
+    const response = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ draft: '写个稳定排序', model: MODEL }) });
+    assert.ok(response.headers.get('content-type').includes('application/json'));
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.candidates.length, 3);
+  });
+});
